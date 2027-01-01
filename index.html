@@ -1,10 +1,16 @@
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#08111f">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ALARM PRO">
 <title>ALARM PRO DISASTER CENTER</title>
 <style>
 *{box-sizing:border-box}
@@ -14,33 +20,50 @@ h1{font-size:21px;margin:0}
 .sub{color:#91a9c8;font-size:12px;margin-top:7px}
 main{padding:14px;max-width:850px;margin:auto}
 .panel{background:#122139;border:1px solid #29415f;border-radius:14px;padding:15px;margin-bottom:13px}
-.status{display:flex;justify-content:space-between;gap:8px;align-items:center}
-.dot{width:9px;height:9px;border-radius:50%;background:#e6aa3b;display:inline-block;margin-right:6px}
-button{border:0;border-radius:10px;padding:12px 14px;background:#245b9c;color:white;font-size:14px;font-weight:bold}
+.status{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#9ba9bb;display:inline-block;margin-right:6px}
+.srcdot{font-size:11px;color:#9db1ca;margin-right:12px}
+button{border:0;border-radius:10px;padding:12px 14px;background:#245b9c;color:white;font-size:14px;font-weight:bold;cursor:pointer}
 button:active{opacity:.7}
 button.secondary{background:#30445f}
 button.red{background:#a52e3b}
+button.warn{background:#a3722c}
 .buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .big{font-size:25px;font-weight:bold;margin:12px 0}
 .small{font-size:12px;color:#9db1ca}
-#feed{max-height:440px;overflow:auto}
+#feed{max-height:460px;overflow:auto}
 .item{padding:12px 0;border-bottom:1px solid #293d58}
 .item:last-child{border:0}
-.item strong{display:block;margin-bottom:6px}
+.item strong{display:block;margin-bottom:6px;font-size:14px}
 .item p{font-size:13px;color:#c1d0e3;margin:5px 0;line-height:1.6}
 .time{font-size:11px;color:#8fa5c0}
-.alert{color:#ffbd69}
-.good{color:#72d7a0}
-.bad{color:#ff7b85}
-select{background:#203653;color:white;border:1px solid #45617f;border-radius:8px;padding:9px}
+.emergency{color:#ff5968;font-weight:bold}
+select{background:#203653;color:white;border:1px solid #45617f;border-radius:8px;padding:9px;font-size:14px}
 a{color:#8ec5ff}
 footer{padding:20px;color:#849ab5;font-size:11px;line-height:1.7}
+.chip{display:inline-block;border-radius:6px;padding:2px 8px;font-size:11px;margin:2px 4px 2px 0;font-weight:bold}
+.chip.w{background:#a52e3b;color:#fff}
+.chip.a{background:#a3722c;color:#fff}
+.chip.s{background:#d61e3e;color:#fff;animation:blink 1s infinite}
+.chip.n{background:#2d415c;color:#9db1ca}
+@keyframes blink{50%{opacity:.35}}
+.warnband{display:none;background:#a52e3b;color:#fff;padding:10px 14px;font-weight:bold;text-align:center;position:sticky;top:0;z-index:9}
+.warnband.on{display:block;animation:blink 1.2s infinite}
+.prefs{display:flex;flex-wrap:wrap;gap:5px;max-height:170px;overflow:auto;margin-top:10px}
+.pchip{border:1px solid #45617f;border-radius:8px;padding:6px 9px;font-size:12px;color:#9db1ca;cursor:pointer;user-select:none}
+.pchip.on{background:#245b9c;color:#fff;border-color:#8ec5ff}
+.wblock{margin-top:10px;padding:10px;background:#0d1a2e;border-radius:10px}
+.toast{position:fixed;right:14px;bottom:14px;z-index:99;display:flex;flex-direction:column;gap:8px;max-width:330px}
+.toastcard{background:#1a2c47;border:1px solid #8ec5ff;border-radius:12px;padding:12px 14px;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+.toastcard.urgent{border-color:#ff5968;background:#2d1520}
 </style>
 </head>
 <body>
+<div id="warnband" class="warnband">🚨 警報レベルの情報を検知しています — 公式情報を確認してください</div>
+
 <header>
   <h1>🚨 ALARM PRO</h1>
-  <div class="sub">DISASTER CENTER / JAPAN</div>
+  <div class="sub">DISASTER CENTER / JAPAN — REALTIME EDITION (GitHub Pages)</div>
 </header>
 
 <main>
@@ -51,31 +74,66 @@ footer{padding:20px;color:#849ab5;font-size:11px;line-height:1.7}
     </div>
     <div class="big" id="clock">--:--:--</div>
     <div class="small">最終確認：<span id="lastCheck">未確認</span></div>
-    <div class="small">取得間隔：30秒 / 気象庁高頻度フィード</div>
+    <div class="small">
+      <span class="srcdot">リアルタイムWS:<i class="dot" id="dws"></i></span>
+      <span class="srcdot">p2pquake:<i class="dot" id="d2"></i></span>
+      <span class="srcdot">気象庁地震:<i class="dot" id="d1"></i></span>
+      <span class="srcdot">気象庁警報:<i class="dot" id="d3"></i></span>
+    </div>
     <div class="buttons">
       <button onclick="startSystem()">監視スタート</button>
-      <button class="secondary" onclick="checkNow()">今すぐ確認</button>
+      <button class="secondary" onclick="checkAll(true)">今すぐ確認</button>
       <button class="red" onclick="stopSystem()">監視停止</button>
+      <button class="secondary" onclick="toggleWake()">画面点灯維持</button>
+      <button class="warn" onclick="testAlarm()">⚠ 警報テスト</button>
+      <button class="secondary" id="installBtn" style="display:none" onclick="installApp()">📥 アプリとして追加</button>
+      <button class="secondary" id="bgBtn" onclick="enableBackgroundUI()">🔔 常時監視（閉じても動作）</button>
     </div>
   </section>
 
   <section class="panel">
-    <strong>🔊 音声読み上げ設定</strong>
-    <p class="small">新しい災害関連情報を検知すると日本語で読み上げる。</p>
+    <strong>🔔 通知設定</strong>
+    <p class="small">地震・津波・緊急地震速報(検知)・気象警報を検知すると、ポップアップ通知＋読み上げ。大きい地震では警報音が鳴り続けます。</p>
     <div class="buttons">
       <button onclick="enableVoice()">音声を有効にする</button>
       <button class="secondary" onclick="testVoice()">読み上げテスト</button>
       <button class="secondary" onclick="stopVoice()">読み上げ停止</button>
+      <button class="secondary" onclick="enableNotify()">通知を許可</button>
     </div>
-    <p class="small">音声：落ち着いた公共放送風 / 日本語音声を使用</p>
-    <label class="small">読み上げ速度　
+    <label class="small">読み上げ速度
       <select id="rate">
         <option value="0.85">ゆっくり</option>
         <option value="1" selected>標準</option>
         <option value="1.1">少し速め</option>
       </select>
     </label>
+    <label class="small">　通知する最小震度
+      <select id="minScale">
+        <option value="10">震度1（すべて）</option>
+        <option value="30" selected>震度3以上</option>
+        <option value="40">震度4以上</option>
+        <option value="45">震度5弱以上</option>
+      </select>
+    </label>
+    <label class="small">　注意報も通知する
+      <select id="chuihou">
+        <option value="1" selected>する</option>
+        <option value="0">しない（警報のみ）</option>
+      </select>
+    </label>
     <p id="voiceStatus" class="small">音声は未設定</p>
+  </section>
+
+  <section class="panel">
+    <strong>🗾 気象警報ウォッチ（複数都道府県）</strong>
+    <p class="small">選択した都道府県の大雨・洪水・土砂災害・暴風・高潮・大雪等すべての警報／注意報／特別警報を監視します。トグルで選択（保存されます）。</p>
+    <div class="buttons">
+      <button onclick="toggleAllPrefs(true)">全選択</button>
+      <button class="secondary" onclick="toggleAllPrefs(false)">全解除</button>
+      <button class="secondary" onclick="setTokyoArea()">首都圏</button>
+    </div>
+    <div id="prefGrid" class="prefs"></div>
+    <div id="warningArea" style="margin-top:6px"></div>
   </section>
 
   <section class="panel">
@@ -92,7 +150,7 @@ footer{padding:20px;color:#849ab5;font-size:11px;line-height:1.7}
   </section>
 
   <section class="panel">
-    <strong>🗾 公式防災情報</strong>
+    <strong>🗾 公式防災情報（最終判断は必ずこちら）</strong>
     <div class="buttons">
       <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=warning')">気象警報</button>
       <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=earthquake_map')">地震情報</button>
@@ -100,7 +158,7 @@ footer{padding:20px;color:#849ab5;font-size:11px;line-height:1.7}
       <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=tsunami')">津波情報</button>
       <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=typhoon')">台風情報</button>
       <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=volcano')">火山情報</button>
-      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/risk/')">キキクル</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/risk/')">キキクル（大雨・洪水・土砂）</button>
       <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/')">防災情報一覧</button>
     </div>
   </section>
@@ -108,246 +166,493 @@ footer{padding:20px;color:#849ab5;font-size:11px;line-height:1.7}
   <section class="panel">
     <strong>⚠️ 大切なお知らせ</strong>
     <p class="small">
-      このシステムは気象庁の公開XMLフィードを利用する試作モニター。
-      緊急地震速報の専用即時配信、自治体の避難指示、道路通行止めなど、
-      すべての情報を網羅するものではない。
-      通信障害・ブラウザの停止・バックグラウンド動作制限により
-      情報を受け取れない場合がある。
-      命に関わる判断は公式の緊急速報・自治体情報を優先すること。
+      リアルタイム経路：p2pquake WebSocket（気象庁XMLのプッシュ中継）。接続できない環境では自動で
+      ポーリング取得（気象庁公式JSON／p2pquake履歴API）に切替します。インストール済みPWA（Android Chrome）では
+      Periodic Background Sync によりアプリを閉じていても約15分間隔でバックグラウンド確認・通知が動作。
+      この端末は緊急地震速報の
+      専用受信端末ではなく、表示には数十秒〜数分の遅延や欠落があり得ます。命に関わる判断は公式の緊急速報・市町村の避難情報を最優先。
+      通信エラー時は「情報なし＝安全」ではなく、必ず公式情報を自分で確認すること。
     </p>
   </section>
 </main>
 
+<div class="toast" id="toast"></div>
+
 <footer>
-ALARM PRO DISASTER CENTER<br>
-Data source: Japan Meteorological Agency (JMA)<br>
-情報の取得に失敗した場合、情報なしを安全の意味として扱わない。
+ALARM PRO DISASTER CENTER — REALTIME EDITION<br>
+Data: Japan Meteorological Agency (jma.go.jp) / P2P地震情報 (p2pquake.net, WebSocket中継)<br>
+本ツールの表示・通知・読み上げは補助であり、情報の即時性・完全性を保証しない。
 </footer>
 
 <script>
-const feeds = [
-  "https://www.data.jma.go.jp/developer/xml/feed/extra.xml",
-  "https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml",
-  "https://www.data.jma.go.jp/developer/xml/feed/other.xml",
-  "https://www.data.jma.go.jp/developer/xml/feed/regular.xml"
-];
+/* ================= 定数 ================= */
+const WS_URL      = "wss://api.p2pquake.net/v2/ws";   /* 公式エンドポイント（実接続確認済み） */
+const QUAKE_P2P   = "https://api.p2pquake.net/v2/history?limit=30&codes=551";
+const TSUNAMI_P2P = "https://api.p2pquake.net/v2/history?limit=30&codes=552";
+const QUAKE_JMA   = "https://www.jma.go.jp/bosai/quake/data/list.json";
+const WARN_URL    = "https://www.jma.go.jp/bosai/warning/data/warning/";
 
-const keywords =
-/地震|震度|緊急地震速報|津波|大津波|噴火|火山|特別警報|警報|注意報|台風|大雨|豪雨|洪水|氾濫|土砂災害|竜巻|雷|暴風|高潮|大雪|暴風雪|記録的短時間|線状降水帯|顕著な大雨|熱中症|低温|大しけ|融雪|なだれ|火災|避難/;
+const PREFS=[["010000","北海道"],["020000","青森県"],["030000","岩手県"],["040000","宮城県"],["050000","秋田県"],["060000","山形県"],["070000","福島県"],["080000","茨城県"],["090000","栃木県"],["100000","群馬県"],["110000","埼玉県"],["120000","千葉県"],["130000","東京都"],["140000","神奈川県"],["150000","新潟県"],["160000","富山県"],["170000","石川県"],["180000","福井県"],["190000","山梨県"],["200000","長野県"],["210000","岐阜県"],["220000","静岡県"],["230000","愛知県"],["240000","三重県"],["250000","滋賀県"],["260000","京都府"],["270000","大阪府"],["280000","兵庫県"],["290000","奈良県"],["300000","和歌山県"],["310000","鳥取県"],["320000","島根県"],["330000","岡山県"],["340000","広島県"],["350000","山口県"],["360000","徳島県"],["370000","香川県"],["380000","愛媛県"],["390000","高知県"],["400000","福岡県"],["410000","佐賀県"],["420000","長崎県"],["430000","熊本県"],["440000","大分県"],["450000","宮崎県"],["460000","鹿児島県"],["470000","沖縄県"]];
+const CODE2NAME = Object.fromEntries(PREFS);
+const SCALE_TXT={10:"1",20:"2",30:"3",40:"4",45:"5弱",50:"5強",55:"6弱",60:"6強",70:"7"};
+const TSUNAMI_TXT={None:"津波の心配なし",Unknown:"津波の有無を確認中",Warning:"津波警報等が発表",Watch:"津波注意報"};
 
-let timer = null;
-let running = false;
-let voiceReady = false;
-let known = new Set();
-let total = 0;
-let firstLoad = true;
+/* ================= 状態 ================= */
+let ws=null, wsOk=false, wsRetry=0, wsTimer=null;
+let pollTimer=null, warnTimer=null, running=false;
+let voiceReady=false, wakeLock=null, audioCtx=null, sirenTimer=null;
+let known=new Set(), quakeSeen=new Set(), warnSnap={}, total=0, firstLoad=true;
+try{ (JSON.parse(localStorage.getItem("apKnown")||"[]")).forEach(x=>known.add(x)); }catch(e){}
+try{ quakeSeen=new Set(JSON.parse(localStorage.getItem("apQuake")||"[]")); }catch(e){}
+try{ warnSnap=JSON.parse(localStorage.getItem("apWarn")||"{}"); }catch(e){}
+try{ wsSelPrefs=JSON.parse(localStorage.getItem("apPrefs")||'["130000"]'); }catch(e){ wsSelPrefs=["130000"]; }
+function persist(){ try{
+  localStorage.setItem("apKnown",JSON.stringify([...known].slice(-800)));
+  localStorage.setItem("apQuake",JSON.stringify([...quakeSeen].slice(-200)));
+  localStorage.setItem("apWarn",JSON.stringify(warnSnap));
+}catch(e){} }
 
-const $ = id => document.getElementById(id);
+const $=id=>document.getElementById(id);
 
-function setStatus(text, color) {
-  $("status").innerHTML =
-    '<i class="dot" style="background:'+color+'"></i>'+text;
+/* ================= UI 基本 ================= */
+function setStatus(t,c){ $("status").innerHTML='<i class="dot" style="background:'+c+'"></i>'+t; }
+function dot(id,state){ $(id).style.background=state==="ok"?"#63d69b":(state==="warn"?"#e6aa3b":"#ff5968"); }
+function clock(){ $("clock").textContent=new Date().toLocaleTimeString("ja-JP"); }
+setInterval(clock,1000); clock();
+
+function toast(title,body,urgent){
+  const d=document.createElement("div");
+  d.className="toastcard"+(urgent?" urgent":"");
+  d.innerHTML="<strong>"+esc(title)+"</strong><div>"+esc(body||"")+"</div>";
+  $("toast").prepend(d);
+  setTimeout(()=>d.remove(),urgent?20000:9000);
 }
+function esc(s){ const d=document.createElement("div"); d.textContent=s||""; return d.innerHTML; }
 
-function clock() {
-  $("clock").textContent = new Date().toLocaleTimeString("ja-JP");
-}
-setInterval(clock,1000);
-clock();
-
-function enableVoice() {
-  if (!("speechSynthesis" in window)) {
-    $("voiceStatus").textContent = "このブラウザは音声読み上げに対応していない。";
-    return;
-  }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance("音声読み上げを有効にしました。防災情報の監視を開始できます。");
-  u.lang = "ja-JP";
-  u.rate = Number($("rate").value);
-  speechSynthesis.speak(u);
-  voiceReady = true;
-  $("voiceStatus").textContent = "日本語音声の準備ができた。";
-}
-
-function speak(text) {
-  if (!voiceReady || !("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = "ja-JP";
-  u.rate = Number($("rate").value);
-  u.pitch = 1;
-  speechSynthesis.speak(u);
-}
-
-function testVoice() {
-  enableVoice();
-  speak("これはALARM PROの読み上げテストです。災害情報を確認してください。");
-}
-
-function stopVoice() {
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
-}
-
-function soundAlert() {
-  try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.value = 880;
-    gain.gain.value = 0.12;
-    osc.start();
-    setTimeout(()=>{osc.stop();ctx.close()},450);
-  } catch(e) {}
-}
-
-function openPage(url) {
-  window.open(url,"_blank");
-}
-
-function cleanText(s) {
-  return (s || "").replace(/<[^>]*>/g," ")
-    .replace(/\s+/g," ").trim();
-}
-
-function addItem(title, summary, updated, isNew) {
-  const div = document.createElement("div");
-  div.className = "item";
-  const strong = document.createElement("strong");
-  strong.textContent = (isNew ? "🆕 " : "") + title;
-  const p = document.createElement("p");
-  p.textContent = summary || "詳細は気象庁の公式ページを確認。";
-  const time = document.createElement("div");
-  time.className = "time";
-  time.textContent = updated || "";
-  div.append(strong,p,time);
-  $("feed").prepend(div);
-  while ($("feed").children.length > 50) {
-    $("feed").lastChild.remove();
-  }
-}
-
-function announce(title, summary) {
-  total++;
-  $("count").textContent = total + " 件";
-  soundAlert();
-  const text = "防災情報をお知らせします。" +
-    title + "。" + (summary || "") +
-    "。詳しい情報は気象庁などの公式情報をご確認ください。";
-  speak(text);
-}
-
-async function fetchFeed(url) {
-  const controller = new AbortController();
-  const timeout = setTimeout(()=>controller.abort(),10000);
-  try {
-    const response = await fetch(url,{
-      cache:"no-store",
-      signal:controller.signal
-    });
-    if (!response.ok) throw new Error("HTTP "+response.status);
-    const xmlText = await response.text();
-    const xml = new DOMParser().parseFromString(xmlText,"text/xml");
-    if (xml.querySelector("parsererror")) throw new Error("XML解析失敗");
-    return [...xml.querySelectorAll("entry")].map(entry=>{
-      const get = name => {
-        const node = entry.getElementsByTagName(name)[0];
-        return node ? node.textContent.trim() : "";
-      };
-      return {
-        id:get("id"),
-        title:cleanText(get("title")),
-        summary:cleanText(get("summary")),
-        updated:get("updated")
-      };
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function checkNow() {
-  if (!running) return;
-  setStatus("情報確認中","#e6aa3b");
-  $("lastCheck").textContent = new Date().toLocaleString("ja-JP");
-
-  let success = 0;
-  let failures = 0;
-  let entries = [];
-
-  for (const url of feeds) {
-    try {
-      const list = await fetchFeed(url);
-      success++;
-      entries = entries.concat(list);
-    } catch(e) {
-      failures++;
-      console.warn("Feed error:",url,e);
-    }
-  }
-
-  if (success === 0) {
-    setStatus("通信エラー・情報未取得","#ff5968");
-    addItem("通信エラー","公式情報を取得できない。安全確認は公式サイトや緊急速報で行うこと。",new Date().toLocaleString("ja-JP"),false);
-    return;
-  }
-
-  setStatus(failures ? "一部取得・一部失敗" : "監視中","#63d69b");
-
-  const sorted = entries.sort((a,b)=>
-    new Date(b.updated)-new Date(a.updated)
-  );
-
-  let fresh = [];
-
-  for (const item of sorted) {
-    if (!item.id || known.has(item.id)) continue;
-    known.add(item.id);
-    if (!keywords.test(item.title+" "+item.summary)) continue;
-    fresh.push(item);
-  }
-
-  if (firstLoad) {
-    firstLoad = false;
-    sorted.forEach(x=>{if(x.id)known.add(x.id)});
-    $("feed").innerHTML = "";
-    sorted.filter(x=>keywords.test(x.title+" "+x.summary))
-      .slice(0,15)
-      .reverse()
-      .forEach(x=>addItem(x.title,x.summary,x.updated,false));
-    if (!$("feed").children.length) {
-      addItem("現在表示できる災害関連情報はありません",
-        "これは情報が発表されていないことを保証する表示ではありません。","",false);
-    }
-    return;
-  }
-
-  fresh.reverse().forEach(item=>{
-    addItem(item.title,item.summary,item.updated,true);
-    announce(item.title,item.summary);
+/* ================= 通知・音声 ================= */
+function enableNotify(){
+  if(!("Notification" in window)){ $("voiceStatus").textContent="このブラウザは通知非対応。"; return; }
+  Notification.requestPermission().then(p=>{
+    $("voiceStatus").textContent = p==="granted" ? "通知：許可済み" : "通知：許可されなかった（ブラウザ設定を確認）";
+    if(p==="granted") new Notification("ALARM PRO","通知を有効にしました。地震・津波・警報をここでお知らせします。");
   });
 }
+function notify(title,body,urgent){
+  if("Notification" in window && Notification.permission==="granted"){
+    try{ new Notification(title,{body:body||"",tag:"alarmpro-"+(urgent?"u":"n"),requireInteraction:!!urgent}); }catch(e){}
+  }
+  toast(title,body,urgent);
+}
+function enableVoice(){
+  if(!("speechSynthesis" in window)){ $("voiceStatus").textContent="このブラウザは音声読み上げ非対応。"; return; }
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance("音声読み上げを有効にしました。");
+  u.lang="ja-JP"; u.rate=Number($("rate").value); speechSynthesis.speak(u);
+  voiceReady=true; $("voiceStatus").textContent="日本語音声の準備ができた。";
+}
+function speak(t){
+  if(!voiceReady||!("speechSynthesis" in window)) return;
+  const u=new SpeechSynthesisUtterance(t); u.lang="ja-JP"; u.rate=Number($("rate").value); u.pitch=1;
+  speechSynthesis.speak(u);
+}
+function testVoice(){ enableVoice(); speak("これは、エラームプロの読み上げテストです。"); }
+function stopVoice(){ if("speechSynthesis" in window) speechSynthesis.cancel(); }
 
-function startSystem() {
-  if (running) return;
-  running = true;
-  setStatus("監視準備中","#e6aa3b");
-  checkNow();
-  timer = setInterval(checkNow,30000);
+/* ================= 警報音 ================= */
+function beep(f,d,v,at){
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state==="suspended") audioCtx.resume();
+    const t=audioCtx.currentTime+(at||0);
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination);
+    o.type="sine"; o.frequency.value=f;
+    g.gain.setValueAtTime(v,t); g.gain.setValueAtTime(0,t+d);
+    o.start(t); o.stop(t+d);
+  }catch(e){}
+}
+function ping(){ beep(880,.15,.12,0); beep(660,.15,.10,.2); }
+function startSiren(){
+  stopSiren();
+  const blast=()=>{ beep(620,.5,.16,0); beep(880,.5,.16,.55); };
+  blast(); sirenTimer=setInterval(blast,1600);
+  $("warnband").classList.add("on");
+  setTimeout(()=>{ if(confirm("警報レベルの情報を検知しました。警報音を停止しますか？")) stopSiren(); },600);
+}
+function stopSiren(){ if(sirenTimer){clearInterval(sirenTimer); sirenTimer=null;} $("warnband").classList.remove("on"); }
+async function toggleWake(){
+  try{
+    if(wakeLock){ await wakeLock.release(); wakeLock=null; alert("画面点灯維持：オフ"); return; }
+    wakeLock=await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release",()=>wakeLock=null);
+    alert("画面点灯維持：オン（タブを非表示にすると解除されます）");
+  }catch(e){ alert("この環境では使えません。"); }
+}
+function openPage(u){ window.open(u,"_blank"); }
+
+/* ================= フィード ================= */
+function addItem(title,summary,updated,isNew,urgent){
+  const div=document.createElement("div"); div.className="item";
+  const s=document.createElement("strong");
+  s.textContent=(isNew?"🆕 ":"")+(urgent?"🚨 ":"")+title;
+  if(urgent) s.className="emergency";
+  const p=document.createElement("p"); p.textContent=summary||"詳細は気象庁の公式ページを確認。";
+  const t=document.createElement("div"); t.className="time"; t.textContent=updated||"";
+  div.append(s,p,t);
+  const f=$("feed");
+  if(f.querySelector(".placeholder")) f.innerHTML="";
+  f.prepend(div);
+  while(f.children.length>80) f.lastChild.remove();
+}
+function announce(title,summary,urgent){
+  total++; $("count").textContent=total+" 件";
+  if(urgent) startSiren(); else ping();
+  if(urgent&&navigator.vibrate){ try{navigator.vibrate([300,120,300,120,300]);}catch(e){} }
+  if(navigator.setAppBadge){ try{navigator.setAppBadge(Math.min(total,99));}catch(e){} }
+  speak("防災情報をお知らせします。"+title+"。"+(summary||"")+"。公式情報をご確認ください。");
+  notify(title,summary,urgent);
 }
 
-function stopSystem() {
-  running = false;
-  if (timer) clearInterval(timer);
-  timer = null;
+/* ================= リアルタイム（WebSocket） ================= */
+function connectWS(){
+  if(ws){ try{ws.close();}catch(e){} ws=null; }
+  try{
+    setStatus("リアルタイム接続中…","#e6aa3b");
+    ws=new WebSocket(WS_URL);
+    ws.onopen=()=>{
+      wsOk=true; wsRetry=0; dot("dws","ok");
+      if(running) setStatus("リアルタイム監視中","#63d69b");
+      addItem("リアルタイム接続","p2pquake WebSocketに接続。気象庁XMLのプッシュ受信を開始。","",false);
+      stopPolling();
+    };
+    ws.onmessage=e=>{
+      let d; try{ d=JSON.parse(e.data); }catch(err){ return; }
+      handlePacket(d);
+    };
+    ws.onclose=()=>{ wsOk=false; dot("dws","err"); if(running){ retryWS(); } };
+    ws.onerror=()=>{ try{ws.close();}catch(e){} };
+  }catch(e){ wsOk=false; dot("dws","err"); if(running) retryWS(); }
+}
+function retryWS(){
+  wsRetry++;
+  const wait=Math.min(60000,5000*wsRetry);
+  setStatus("WS再接続を試行（ポーリング併用中）","#e6aa3b");
+  startPolling();
+  clearTimeout(wsTimer);
+  wsTimer=setTimeout(()=>{ if(running) connectWS(); },wait);
+}
+function handlePacket(d){
+  const code=d.code;
+  /* 551: 地震情報 */
+  if(code===551){
+    const eq=d.earthquake||{}, hy=eq.hypocenter||{};
+    const id="p2p_"+d.id;
+    if(!d.id||quakeSeen.has(id)) return;
+    quakeSeen.add(id); persist();
+    const sc=eq.maxScale||0, mag=hy.magnitude, dep=hy.depth;
+    const title="地震発生 最大震度"+(SCALE_TXT[sc]||"-")+" "+(hy.name||"震源地不明")+"（M"+(mag!=null?mag:"-")+" 深さ"+(dep!=null?dep:"-")+"km）";
+    const groups={}; (d.points||[]).forEach(p=>{ (groups[p.pref]=groups[p.pref]||[]).push(SCALE_TXT[p.scale]||"?"); });
+    const sum=Object.keys(groups).map(k=>k+"（"+[...new Set(groups[k])].join("・")+"）").join("、")
+      +"／"+(TSUNAMI_TXT[eq.domesticTsunami]||"");
+    const urgent = sc>=45 || (Number(mag)>=6.5&&sc>=40);
+    if(sc >= Number($("minScale").value||10)){
+      addItem(title,sum,(eq.time||"")+"／p2pquake リアルタイム",true,urgent);
+      announce(title,sum,urgent);
+    }else{
+      addItem(title,sum,(eq.time||"")+"／p2pquake リアルタイム",true,false);
+    }
+  }
+  /* 552: 津波 */
+  else if(code===552){
+    const id="p2p_"+d.id;
+    if(!d.id||quakeSeen.has(id)) return;
+    quakeSeen.add(id); persist();
+    const t="🚨 津波に関する情報が発表";
+    const s=(d.comments&&d.comments.freeFormComment)||"沿岸では直ちに離れてください。公式の津波情報を確認。";
+    addItem(t,s,(d.time||"")+"／p2pquake リアルタイム",true,true);
+    announce(t,s,true);
+  }
+  /* 553/554: 緊急地震速報（予報・検知） */
+  else if(code===553||code===554){
+    const id="p2p_"+d.id;
+    if(d.id&&quakeSeen.has(id)) return;
+    if(d.id){quakeSeen.add(id); persist();}
+    const t="⚡ 緊急地震速報（"+(code===553?"予報":"検知")+"）を受信";
+    const s="強い揺れに備えてください。詳細は続報・公式情報を確認。";
+    addItem(t,s,(d.time||"")+"／p2pquake",true,true);
+    announce(t,s,true);
+  }
+  /* 556: ユーザー地震観測 */
+  else if(code===556){
+    addItem("ユーザー観測：揺れを検知","P2P参加端末が揺れを観測しました（情報精度は低い。正式発表を待つ）。",(d.time||"")+"／p2pquake",true,false);
+  }
+  /* その他はフィードのみ */
+  else if(code){
+    addItem("情報コード"+code+"を受信","種別の詳細は公式情報で確認。",(d.time||"")+"／p2pquake",false,false);
+  }
+}
+
+/* ================= フォールバック（ポーリング） ================= */
+async function fetchJSON(url,ms){
+  const c=new AbortController(); const t=setTimeout(()=>c.abort(),ms||10000);
+  try{ const r=await fetch(url,{cache:"no-store",signal:c.signal});
+    if(!r.ok) throw new Error("HTTP "+r.status); return await r.json();
+  } finally{ clearTimeout(t); }
+}
+async function fetchQuakeP2P(){
+  const l=await fetchJSON(QUAKE_P2P);
+  return (l||[]).filter(x=>x.code===551).map(x=>{
+    const eq=x.earthquake||{},hy=eq.hypocenter||{};
+    return {id:"p2p_"+x.id,at:fmt(eq.time),mag:hy.magnitude,maxScale:eq.maxScale,place:hy.name||"",
+      tsunami:TSUNAMI_TXT[eq.domesticTsunami]||"",updated:fmt((x.issue&&x.issue.time)||x.time),src:"p2pquake（中継）"};
+  });
+}
+async function fetchQuakeJMA(){
+  const l=await fetchJSON(QUAKE_JMA);
+  return (l||[]).slice(0,30).map(x=>({id:"jma_"+x.eid,at:fmt(x.at),mag:x.mag,
+    maxScale:(Number(x.maxi)||0)*10,place:x.anm||"",tsunami:"",updated:fmt(x.rdt),src:"気象庁"}));
+}
+function fmt(s){ return (s||"").replace("T"," ").replace(/\+09:00/,"").replace(/^(\d{4}\/\d{2}\/\d{2})/,"$1"); }
+function qTitle(q){ return "地震情報 最大震度"+(SCALE_TXT[q.maxScale]||"-")+" "+q.place+"（M"+(q.mag!=null?q.mag:"-")+"）"; }
+function qSum(q){ let s=""; if(q.tsunami)s+=q.tsunami+"。"; return s; }
+function isBig(q){ return q.maxScale>=45||(Number(q.mag)>=6.5&&q.maxScale>=40); }
+
+async function pollQuakes(){
+  let list=null;
+  try{ list=await fetchQuakeP2P(); dot("d2","ok"); }
+  catch(e){ dot("d2","err"); console.warn(e); }
+  if(!list){ try{ list=await fetchQuakeJMA(); dot("d1","ok"); }catch(e){ dot("d1","err"); } }
+  else dot("d1","ok");
+  if(!list) return;
+  list.sort((a,b)=>new Date(b.updated)-new Date(a.updated));
+  if(firstLoad){
+    list.slice(0,12).forEach(q=>addItem(qTitle(q),qSum(q),q.updated+"／"+q.src,false));
+    return;
+  }
+  const minS=Number($("minScale").value||10);
+  for(const q of list){
+    if(!q.id||quakeSeen.has(q.id)) continue;
+    quakeSeen.add(q.id);
+    if(q.maxScale>=minS){
+      const big=isBig(q);
+      addItem(qTitle(q),qSum(q),q.updated+"／"+q.src,true,big);
+      announce(qTitle(q),qSum(q),big);
+    }
+  }
+  persist();
+}
+async function pollTsunami(){
+  try{
+    const ts=await fetchJSON(TSUNAMI_P2P);
+    for(const x of (ts||[])){
+      const id="p2p_"+x.id;
+      if(!x.id||quakeSeen.has(id)) continue;
+      quakeSeen.add(id); persist();
+      if(firstLoad) continue;
+      const t="🚨 津波に関する情報が発表";
+      const s=(x.comments&&x.comments.freeFormComment)||"公式の津波情報を確認。";
+      addItem(t,s,fmt(x.time)+"／p2pquake",true,true);
+      announce(t,s,true);
+    }
+    dot("d2","ok");
+  }catch(e){ console.warn(e); }
+}
+function startPolling(){
+  if(pollTimer) return;
+  pollTimer=setInterval(()=>{ if(running&&document.visibilityState==="visible"){ pollQuakes(); pollTsunami(); } },15000);
+}
+function stopPolling(){ if(pollTimer){clearInterval(pollTimer); pollTimer=null;} }
+
+/* ================= 気象警報（複数県・差分通知） ================= */
+function parseWarning(j){
+  const active=[]; let highest=null;
+  for(const at of (j.areaTypes||[])){
+    for(const ar of (at.areas||[])){
+      for(const w of (ar.warnings||[])){
+        const name=w.name||"", status=w.status||"";
+        const label=(name?name+" ":"")+status;
+        if(!label.trim()||label.includes("なし")) continue;
+        let cls=null;
+        if(name.includes("特別警報")||status==="特別警報") cls="s";
+        else if(status==="警報") cls="w";
+        else if(status==="注意報") cls="a";
+        if(cls){ active.push({area:ar.name||"",label,cls});
+          if(cls==="s") highest="s"; else if(cls==="w"&&highest!=="s") highest="w";
+          else if(cls==="a"&&!highest) highest="a"; }
+      }
+    }
+  }
+  return {active,highest,headline:(j.headlineText||"").trim(),report:fmt(j.reportDatetime)};
+}
+async function checkWarnings(manual){
+  const codes=getSelPrefs();
+  if(!codes.length){ $("warningArea").innerHTML='<div class="small">監視する都道府県を選択してください。</div>'; return; }
+  let out="";
+  for(const code of codes){
+    const pref=CODE2NAME[code]||code;
+    try{
+      const j=await fetchJSON(WARN_URL+code+".json");
+      dot("d3","ok");
+      const p=parseWarning(j);
+      /* 差分検知 */
+      const prev=warnSnap[code];
+      const cur={report:j.reportDatetime||"",list:p.active.map(a=>a.area+"："+a.label).sort()};
+      if(!firstLoad&&running&&prev){
+        const prevSet=new Set(prev.list);
+        const added=cur.list.filter(x=>!prevSet.has(x));
+        if(added.length){
+          const urgentA=added.filter(x=>p.active.find(a=>(a.area+"："+a.label)===x&&(a.cls==="w"||a.cls==="s")));
+          const infoA=added.filter(x=>!urgentA.includes(x));
+          if(urgentA.length){
+            const t="🚨 "+pref+" 警報が新たに発表／変更";
+            const s=urgentA.join("、")+"｜"+(p.headline||"公式情報を確認。");
+            addItem(t,s,cur.report.replace("T"," "),true,p.headline.includes("特別警報"));
+            announce(t,s,p.headline.includes("特別警報"));
+          }else if(infoA.length&&$("chuihou").value==="1"){
+            const t="⚠ "+pref+" 注意報の発表／変更";
+            const s=infoA.join("、")+"｜"+(p.headline||"");
+            addItem(t,s,cur.report.replace("T"," "),true,false);
+            announce(t,s,false);
+          }
+        }
+      }
+      warnSnap[code]=cur;
+      /* 表示 */
+      let chips = p.highest==="s"?'<span class="chip s">🚨 特別警報</span>'
+        : p.highest==="w"?'<span class="chip w">警報 発表中</span>'
+        : p.highest==="a"?'<span class="chip a">注意報 発表中</span>'
+        : '<span class="chip n">警報・注意報なし</span>';
+      if(p.active.length) chips+=" "+p.active.map(a=>'<span class="chip '+a.cls+'">'+esc(a.area)+"："+esc(a.label)+"</span>").join("");
+      out+='<div class="wblock"><strong>'+pref+"</strong><div style='margin-top:6px'>"+chips
+        +(p.headline?'<div class="small" style="margin-top:6px">'+esc(p.headline)+"</div>":"")
+        +'<div class="time" style="margin-top:4px">発表：'+p.report+"</div></div></div>";
+    }catch(e){
+      dot("d3","warn");
+      out+='<div class="wblock"><strong>'+pref+'</strong><div class="small" style="margin-top:6px">取得失敗 — 公式サイトで確認してください</div></div>';
+    }
+  }
+  $("warningArea").innerHTML=out;
+  persist();
+}
+
+/* ================= 都道府県選択 ================= */
+function renderPrefs(){
+  const g=$("prefGrid"); g.innerHTML="";
+  PREFS.forEach(([code,name])=>{
+    const c=document.createElement("div");
+    c.className="pchip"+(wsSelPrefs.includes(code)?" on":"");
+    c.textContent=name;
+    c.onclick=()=>{
+      const i=wsSelPrefs.indexOf(code);
+      if(i>=0) wsSelPrefs.splice(i,1); else wsSelPrefs.push(code);
+      try{ localStorage.setItem("apPrefs",JSON.stringify(wsSelPrefs)); }catch(e){}
+      renderPrefs(); checkWarnings(false);
+    };
+    g.appendChild(c);
+  });
+}
+function getSelPrefs(){ return wsSelPrefs; }
+function toggleAllPrefs(on){
+  wsSelPrefs=on?PREFS.map(p=>p[0]):[];
+  try{ localStorage.setItem("apPrefs",JSON.stringify(wsSelPrefs)); }catch(e){}
+  renderPrefs(); checkWarnings(false);
+}
+function setTokyoArea(){
+  wsSelPrefs=["080000","110000","120000","130000","140000"];
+  try{ localStorage.setItem("apPrefs",JSON.stringify(wsSelPrefs)); }catch(e){}
+  renderPrefs(); checkWarnings(false);
+}
+
+/* ================= メイン ================= */
+function checkAll(manual){
+  if(!running&&!manual) return;
+  $("lastCheck").textContent=new Date().toLocaleString("ja-JP");
+  pollQuakes(); pollTsunami(); checkWarnings(manual);
+}
+function startSystem(){
+  if(running) return;
+  running=true; firstLoad=false;
+  setStatus("初期取得中","#e6aa3b");
+  checkAll(true);
+  connectWS();          /* リアルタイム接続（失敗時は自動でポーリングへ） */
+  startPolling();       /* 念のため常時フォールバック */
+  if(!warnTimer) warnTimer=setInterval(()=>{ if(document.visibilityState==="visible"&&running) checkWarnings(false); },60000);
+  /* 常時監視の自動登録（インストール済みPWAなら静かに有効化） */
+  if(navigator.serviceWorker){
+    navigator.serviceWorker.ready.then(reg=>{
+      if("periodicSync" in reg) reg.periodicSync.register("alarm-check",{minInterval:15*60*1000}).catch(()=>{});
+    }).catch(()=>{});
+  }
+  setStatus("リアルタイム監視中","#63d69b");
+}
+function stopSystem(){
+  running=false;
+  if(ws){ try{ws.close();}catch(e){} ws=null; }
+  wsOk=false; dot("dws","off");
+  clearTimeout(wsTimer); wsTimer=null;
+  stopPolling();
+  if(warnTimer){clearInterval(warnTimer); warnTimer=null;}
+  stopSiren(); stopVoice();
   setStatus("監視停止中","#9ba9bb");
-  stopVoice();
+}
+function testAlarm(){
+  const t="【テスト】地震発生 最大震度6弱 （M7.0）";
+  const s="これは警報動作のテストです。実際の情報ではありません。";
+  addItem(t,s,new Date().toLocaleString("ja-JP"),true,true);
+  startSiren();
+  notify(t,s,true);
+  speak("これは、エラームプロの警報テストです。実際の情報ではありません。");
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="visible"&&running){
+    checkAll(false);
+    if(!wsOk&&!wsTimer) retryWS();
+  }
+});
+window.addEventListener("beforeunload",()=>{ stopSystem(); if(wakeLock)wakeLock.release().catch(()=>{}); });
+
+/* 起動時 */
+renderPrefs();
+checkWarnings(true);
+setStatus("起動待機中 — 「監視スタート」を押してください","#9ba9bb");
+
+/* ================= PWA（アプリ化） ================= */
+let deferredPrompt=null;
+window.addEventListener("beforeinstallprompt",e=>{
+  e.preventDefault(); deferredPrompt=e;
+  $("installBtn").style.display="inline-block";
+});
+function installApp(){
+  if(!deferredPrompt){
+    alert("このブラウザでは自動インストールが使えません。\nブラウザメニューの「アプリをインストール」「ホーム画面に追加」から追加してください。");
+    return;
+  }
+  deferredPrompt.prompt();
+  deferredPrompt.userChoice.then(()=>{ deferredPrompt=null; $("installBtn").style.display="none"; });
+}
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  navigator.serviceWorker.register("./sw.js").catch(()=>{});
 }
 
-window.addEventListener("beforeunload",()=>{
-  if (timer) clearInterval(timer);
-});
+/* ================= 常時監視（Periodic Background Sync — アプリ閉鎖時も OS が SW を起こす） ================= */
+async function enableBackground(){
+  try{
+    if(!("serviceWorker" in navigator)) return "Service Worker 非対応";
+    const reg=await navigator.serviceWorker.ready;
+    if(!("periodicSync" in reg)) return "この環境は PeriodicSync 非対応";
+    await reg.periodicSync.register("alarm-check",{minInterval:15*60*1000});
+    return "ok";
+  }catch(e){ return "登録失敗 — アプリとしてインストール後、再度お試しください"; }
+}
+async function enableBackgroundUI(){
+  const r=await enableBackground();
+  if(r==="ok"){
+    $("bgBtn").textContent="🔔 常時監視：有効";
+    alert("常時監視を有効化しました。アプリを閉じていても、OSが約15分間隔で災害情報を確認し、震度3以上・津波を検知するとシステム通知が出ます（通知タップでアプリ起動）。\n対象：Android Chrome のインストール済みPWA");
+  }else{
+    alert(r+"\n\nAndroid Chrome で「📥 アプリとして追加」してから再度お試しください。");
+  }
+}
 </script>
 </body>
 </html>
