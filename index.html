@@ -1,185 +1,216 @@
- # ============================================================
-# ALARM PRO Push Server v3 — L3 Production Build Specification
-# Cloudflare Workers + KV + Cron Triggers 完全自動プッシュサーバー
-# output: worker.js / wrangler.toml 完全コード(ファイル名付きコードブロック・全文)
-# constraint: 外部ライブラリ完全禁止・WebCryptoのみで暗号化完結・省略禁止・
-#             そのまま wrangler deploy で動く本番品質コード
-# ============================================================
+# ================================================================
+# ALARM PRO DISASTER CENTER — 完全ビルド仕様 v3.0(最終統合版)
+# 日本の災害情報をリアルタイム監視するPWA防災アプリ + L3自動プッシュサーバー
+# ----------------------------------------------------------------
+# 成果物: index.html / sw.js / manifest.json / worker.js / wrangler.toml / README.md
+# デプロイ: GitHub Pages(L1/L2) + Cloudflare Workers(GitHub接続で自動デプロイ・L3)
+# 制約: 外部ライブラリ完全禁止(バニラJS/WebCryptoのみ)・省略禁止・擬似コード禁止・
+#       各ファイルをファイル名付きコードブロックで全文出力・そのままGitHubにコピペで動く
+#       node --check 通過必須・全コメント日本語
+# ================================================================
 
 meta:
-  name: "ALARM PRO Push Server v3"
+  name: "ALARM PRO DISASTER CENTER"
+  lang: ja
+  layout: { max_width: 850px, mobile_first: true, single_column: true, theme: dark_and_light }
+
+# ================================================================
+# SECTION 1: データソース(全て実検証済み・CORS対応・変更禁止)
+# ================================================================
+data_sources:
+  realtime_ws:
+    url: "wss://api.p2pquake.net/v2/ws"
+    verified: true
+    behavior: push_on_jma_release    # 気象庁発表の瞬間のみJSONプッシュ・待機中は無音
+    forced_disconnect: 10min
+    reconnect: { strategy: exponential_backoff, base_s: 5, max_s: 60 }
+  quake_poll:   { url: "https://api.p2pquake.net/v2/history?limit=30&codes=551", cors: true }
+  tsunami_poll: { url: "https://api.p2pquake.net/v2/history?limit=30&codes=552", cors: true }
+  quake_jma:    { url: "https://www.jma.go.jp/bosai/quake/data/list.json", cors: true, role: 第2フォールバック }
+  jma_warning:  { url: "https://www.jma.go.jp/bosai/warning/data/warning/{pref}.json", cors: true }
+  jma_forecast: { url: "https://www.jma.go.jp/bosai/forecast/data/forecast/{pref}.json", cors: true, role: 台風検知 }
+  open_meteo:
+    url: "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&hourly=temperature_2m,relative_humidity_2m,precipitation&forecast_days=2&timezone=Asia%2FTokyo"
+    cors: true
+    role: 熱中症WBGT推定・時間雨量
+  forbidden: [環境省WBGT実測API(CORS非対応)]
+  prefs: "47都道府県コード+県庁緯度経度を定数配列に持つ(例: [130000, 東京都, 35.68, 139.76])"
+
+# ================================================================
+# SECTION 2: index.html — アプリ本体(全機能統合)
+# ================================================================
+app:
+  realtime_packets:
+    551: { title: "地震発生 最大震度{scale} {hypocenter}（M{mag} 深さ{depth}km）",
+           scale_map: { 10: "1", 20: "2", 30: "3", 40: "4", 45: "5弱", 50: "5強", 55: "6弱", 60: "6強", 70: "7" },
+           points: 都道府県グループ化, tsunami_ja: { None: 津波の心配なし, Unknown: 確認中, Warning: 津波警報等が発表, Watch: 津波注意報 } }
+    552: { title: "🚨 津波に関する情報が発表", priority: urgent }
+    553: { title: "⚡ 緊急地震速報（予報）を受信", priority: urgent }
+    554: { title: "⚡ 緊急地震速報（検知）を受信", priority: urgent }
+    556: { feed_only: true, note: 精度が低い旨を注記 }
+    dedup: { store: localStorage(apKnown/apQuake), re読込後も二重通知なし }
+
+  alerts:
+    on_detect: [ブラウザ通知(緊急時requireInteraction), トースト, 日本語読み上げ("防災情報をお知らせします。{title}。{summary}。公式情報をご確認ください。"), 効果音]
+    urgent_conditions: [震度5弱以上, "M6.5以上かつ震度4以上", 552/553/554, 特別警報]
+    urgent_actions:
+      siren: confirmで止めるまで連続鳴動
+      red_band: "🚨 警報レベルの情報を検知しています — 公式情報を確認してください"
+      vibrate: [300, 120, 300, 120, 300]
+      badge: navigator.setAppBadge
+    sound_styles: { siren: "620/880Hz交互", chime: "C6→A4→F4の3音", bell: "短い2連打" }
+    settings: { min_scale_notify: [10,30,40,45](default30), advisory_notify: する/しない }
+
+  jma_warning_watch:
+    selection: 47県チップ複数選択(localStorage(apPrefs)・全選択/全解除/首都圏ボタン)
+    interval_s: 60
+    method: 差分検知(前回スナップショット比較・新規警報/特別警報=緊急通知・注意報=設定に応じて通常通知)
+    display: { 特別警報: 赤点滅chip, 警報: 赤chip, 注意報: 橙chip, なし: 灰chip, extras: [headlineText, 発表日時] }
+
+  heat_rain_typhoon:
+    shared_selection: 気象警報と同じ県選択(最大10県・API負荷抑制)
+    heat:
+      wbgt: "0.567*T+0.393*e+3.94, e=(RH/100)*6.105*exp(17.27*T/(237.7+T))"
+      disclaimer: 推定値である旨をUIに必ず明記
+      thresholds: [{ today_max: ">=31", action: "🚨 熱中症 危険レベル／{県}", urgent: true },
+                   { today_max: ">=28", action: "🌡 熱中症警戒アラート級／{県}", urgent: false }]
+      dedup: 1日1回
+    rain: { thresholds: [{ ">=30mm/h": "🚨 記録的な大雨に警戒(urgent)" }, { ">=10mm/h": "⚠ 大雨に注意" }], renotify: レベル上昇時 }
+    typhoon: { detect: 予報テキストに「台風」を含む県, action: "🌀 台風に関連する情報を検知／{県}", dedup: reportDatetime }
+    intervals: { heat_rain: 10min, typhoon: 60s }
+
+  bgm_24h:
+    bgm: { engine: WebAudio合成(著作権フリー・外部音源禁止), chord_hz: [174.6, 261.6, 349.2, 392.0],
+           lfo: 0.05-0.14Hz, master_gain: 0.045, channel: 警報音と別(警報時は両方鳴る) }
+    mode_24h:
+      toggle: "⏰ 24時間モード"(localStorage(ap24h)保存)
+      keep_alive_60s: [Wake Lock自動再取得, WS自動再接続, ポーリング自動復活]
+      reload: 前回ONなら起動時に自動でstartSystemまで再開
+
+  keep_alive_on_touch:               # 必須: 触っている間も監視を止めない
+    polling: { interval_s: 15, visibility条件廃止, pause_when_ws_alive: true }
+    touch_boost: { events: [touchstart, touchmove, click, scroll, keydown],
+                   actions: [wake_reacquire, ws_reconnect_if_dead, instant_fetch], throttle_s: 10 }
+    visibilitychange: 即チェック+点灯維持復帰+WS再接続を一括実行
+
+  ui_design_system:                  # ★緊急度4段階+ダーク/ライト両対応
+    tokens:
+      dark: { bg: "#070d18", panel: "#0f1e35", border: "#24406a", text: "#eef5ff", muted: "#93a9c8",
+              accent: "#2f7cd6", caution: "#e6aa3b", warn: "#ef5a55", emergency: "#d61e3e",
+              glow: "上部青発光グラデーション", shadow: "0 10px 30px rgba(0,0,0,.45)" }
+      light: { bg: "#e9eff8", panel: "#ffffff", text: "#16233a", accent: "#1e63b8",
+               caution: "#9a6d08", warn: "#c3362f", emergency: "#a90f28" }
+    urgency_4levels: { 情報: 灰chip, 注意報: --caution橙chip, 警報: --warn赤chip,
+                       緊急: --emergency赤点滅chip+画面赤帯, feed_rule: ".item:has(.emergency) に左3px緊急縦ボーダー" }
+    theme_switch: { button: ヘッダー右上"☀ ライト/🌙 ダーク", persistence: localStorage(apTheme),
+                    initial: OS設定(prefers-color-scheme)自動検出, mechanism: [data-theme]変数上書き+theme-color連動 }
+    header: スティッキー+グラスモーフィズム(blur14px)
+    details: [hover発光ボタン+:active縮小, focus-visibleリング, tabular-nums, safe-area, 細身スクロールバー, prefers-reduced-motion対応]
+
+  ui_panels:                         # 上から順に
+    1: システム状態(時刻・最終確認・4ソースLED/監視スタート・今すぐ確認・監視停止・画面点灯維持・⚠警報テスト・📥アプリ追加・🔔常時監視・テーマ切替)
+    2: 通知設定(音声有効化・読み上げテスト・通知許可・🚀プッシュ登録・速度・最小震度・注意報オンオフ)
+    3: 🎵音楽・24時間モード(BGM開始/停止・警報音スタイル・24時間モード)
+    4: 気象警報ウォッチ(47県チップ)
+    5: 🌡熱中症・大雨・台風ウォッチ
+    6: 災害情報モニター(検知件数)
+    7: 📡最新情報フィード(最大80件・🆕・🚨赤太字+縦ボーダー)
+    8: 公式防災情報ショートカット(警報/地震/雨雲レーダー/津波/台風/火山/キキクル)
+    9: ⚠️免責事項
+
+  pwa:
+    push_registration:
+      buttons: "🚀 プッシュ通知を登録" → Notification.requestPermission → pushManager.subscribe({userVisibleOnly:true, applicationServerKey:urlB64ToUint8(VAPID_PUBLIC_KEY)})
+      config: { VAPID_PUBLIC_KEY: 公開鍵定数, PUSH_SERVER_URL: "https://...workers.dev/subscribe"(設定欄・未設定なら購読JSONをprompt表示) }
+      urlB64ToUint8: Base64URL→Uint8Array変換関数を実装
+    install: beforeinstallprompt → "📥 アプリとして追加"ボタン表示
+    background: "🔔 常時監視（閉じても動作）" → periodicSync.register("alarm-check", minInterval 15分)
+
+  disclaimer_required:
+    - 緊急地震速報の専用受信端末ではない/数十秒〜数分の遅延・欠落があり得る
+    - 通知はページ表示中(+PWA定期監視+L3プッシュ)のみ
+    - 命に関わる判断は公式緊急速報・市町村避難情報を最優先
+    - 通信エラー時「情報なし＝安全」禁止
+    - WBGTは気温・湿度からの推定値(環境省実測ではない)
+    - 大雨・台風の判断は気象庁の警報・台風情報を優先
+
+# ================================================================
+# SECTION 3: sw.js — Service Worker
+# ================================================================
+service_worker:
+  cache: { scope: アプリシェルのみ, offline_boot: 可能, disaster_data: 絶対キャッシュ禁止(古い情報を返さない) }
+  assets: ["./", "./index.html", "./manifest.json", アイコン類]
+  periodic_sync: { tag: "alarm-check", min_interval: 15min, notify: 震度3以上/津波552, id_store: IndexedDB(ページのlocalStorageと独立) }
+  push_handler: "{title, body, urgent} JSON受信→showNotification(requireInteraction/vibrate/icon/badge付き)"
+  notificationclick: 既存ウィンドウをfocus or openWindow
+
+# ================================================================
+# SECTION 4: manifest.json
+# ================================================================
+manifest:
+  name: "ALARM PRO DISASTER CENTER", short_name: "ALARM PRO", lang: ja
+  start_url: "./index.html", scope: "./", display: standalone, orientation: portrait-primary
+  background_color: "#08111f", theme_color: "#08111f"
+  icons: [{192}, {512}, {maskable512}]
+
+# ================================================================
+# SECTION 5: worker.js + wrangler.toml — L3プッシュサーバー
+# ================================================================
+push_server:
   runtime: cloudflare_workers
-  purpose: |
-    日本の災害情報(p2pquake経由の地震・津波+気象庁警報オプション)を5分ごとに自動チェックし、
-    新規検知分を VAPID Web Push で全購読端末へ即時通知するL3プッシュサーバー。
-    アプリ完全終了状態でも通知が届く市販防災アプリ同等の到達性を実現する。
-  language: ja                        # 通知文・エラーメッセージ・コメントは日本語
-  deliverable_format: ファイル名付きコードブロックで全文出力・擬似コード/「...略」禁止
-
-environment_bindings:
-  secrets:                            # wrangler secret put で登録(varsに書かない)
-    VAPID_PRIVATE_KEY: { format: "Base64URL 32バイト", source: "npx web-push generate-vapid-keys の Private Key" }
-    ADMIN_TOKEN:       { format: "長いランダム文字列", used_by: ["/send", "/check-now"] }
-  vars:                               # wrangler.toml [vars] に記載
-    VAPID_PUBLIC_KEY: { format: "Base64URL 65バイト uncompressed(先頭0x04)", shared_with: "index.html側のVAPID_PUBLIC_KEYと同値" }
-    VAPID_SUB:        { format: "mailto:email 形式必須" }
-    WARN_PREFS:       { format: "県コードのカンマ区切り(例: 130000,140000)", default: "", empty_means: 気象警報プッシュ無効 }
-  kv_namespaces:
-    SUBS: 購読情報(キー=endpointのSHA-256 hex, 値=subscription JSON + registered_at)
-    SEEN: 検知済みID("quake:{id}" 7日TTL) + 警報スナップショット("warn:{pref}" 3日TTL) + 送信待ちキュー(pending_queue_v3, 24hTTL)
-
-hard_limits:                         # ★無料プラン対策(本プロンプトの最重要要件)
-  subrequests:
-    limit: "1実行あたり50件(無料プラン)"
-    budget: 40                       # 余裕を持った予算管理
-    overflow_action: 溢れた分をKV送信待ちキューへ退避→次回Cronで最優先消化(通知ロスト禁止)
-  concurrency: 8                     # 同時送信数(Workers同時オープン接続制限対策)
-  payload_size: { plaintext_max_chars: 3500, overflow_action: "bodyを60文字に切り詰め+「…(公式情報を確認)」付与(暗号化後4096バイト超過防止)" }
-
-crypto_requirements:                 # ★全てWebCrypto APIで自前実装(npm web-push等のライブラリ禁止)
-  vapid_jwt:
-    alg: ES256
-    header: { typ: "JWT", alg: "ES256" }
-    payload: { aud: "プッシュエンドポイントのorigin", exp: "12時間後", sub: "$VAPID_SUB" }
-    signature: "WebCrypto ECDSA P-256 SHA-256 の r||s 生値出力をそのままBase64URL(VAPID要求形式)"
-  payload_encryption:
-    spec: "RFC 8291 aes128gcm"
-    steps:
-      1: エフェメラルECDH P-256鍵ペア生成→公開鍵をraw(65バイト)エクスポート
-      2: 購読のp256dh鍵とECDH共有秘密(256bit)導出
-      3: "PRK_key = HKDF(salt=auth, ikm=ecdh, info=\"WebPush: info\" + 0x00 + clientPub + ephemeralPub, 32)"
-      4: "CEK(16) = HKDF(PRK_key, salt16, \"Content-Encoding: aes128gcm\"+0x00, 16)"
-      5: "NONCE(12) = HKDF(PRK_key, salt16, \"Content-Encoding: nonce\"+0x00, 12)"
-      6: "平文 = JSON + 終端レコードマーカ0x02 → AES-GCM(iv=nonce, tag128)で暗号化"
-      7: "ヘッダ = salt(16) || rs(4=4096) || idlen(1) || ephemeral_pub(65) を前置して送信ボディ完成"
-  request_headers:
-    TTL: "2419200"
-    Urgency: "urgent時 high / 通常 normal"
-    Authorization: "vapid t={jwt}, k={VAPID_PUBLIC_KEY Base64URL}"
-    Content-Type: "application/octet-stream"
-    Content-Encoding: "aes128gcm"
-
-reliability_requirements:            # ★v3の本番強化ポイント(この6つを必ず実装)
-  config_validation:
-    timing: 全エンドポイント+Cron実行時
-    checks:
-      - "VAPID_PUBLIC_KEY: 65バイト・先頭0x04"
-      - "VAPID_PRIVATE_KEY: 32バイト"
-      - "VAPID_SUB: mailto:形式"
-      - "KVバインディング SUBS/SEEN 存在"
-      - "ADMIN_TOKEN 存在"
-    failure_display: "GET / の diagnostics.problems に日本語の具体的修正案付きで列挙(鍵生成コマンド名まで案内)"
-  subrequest_budget:
-    budget_counter: { initial: 40, decrement: "fetch1回ごと(JMA取得・プッシュ送信すべて)" }
-    pending_queue:
-      key: "pending_queue_v3 (KV/SEEN)"
-      ttl: 24h
-      cap: 500件
-      flow: "Cron冒頭で最優先消化→p2pquakeチェック→溢れ分enqueue"
-  subscription_validation:
-    before_encrypt: true
-    checks: "endpoint はhttps / keys.p256dh は65バイトuncompressed / keys.auth は16バイト以上"
-    on_invalid: "KVから自動削除+構造化ログ"
-  retry:
-    targets: [429, "5xx", network_error]
-    max_retries: 2
-    backoff: "指数(300ms, 600ms)"
-  token_compare: "タイミング安全比較(SHA-256ダイジェスト同士のXOR照合)"
-  structured_logging: "{ts, level, scope, ...data} のJSON形式・scopeは cron/send/queue/subscribe/fetch"
-
-disaster_detection:
-  source_api:
-    url: "https://api.p2pquake.net/v2/history?limit=15&codes=551,552"
-    headers: { "User-Agent": "ALARM-PRO-PushServer" }
-    order: "新しい順で返る→古い順に処理するためreverse()"
-  earthquake_551:
-    min_scale_notify: 30             # 震度3未満は対象外
-    scale_map: { 10: "1", 20: "2", 30: "3", 40: "4", 45: "5弱", 50: "5強", 55: "6弱", 60: "6強", 70: "7" }
-    title: "地震発生 最大震度{scale} {hypocenter}（M{mag}）"
-    body: "{津波状態(TSUNAMI日本語変換)}｜{pointsを都道府県グループ化した震度一覧}"
-    urgent_rule: "震度5弱以上 or domesticTsunami===Warning"
-  tsunami_552:
-    title: "🚨 津波に関する情報が発表"
-    body: "comments.freeFormComment(空なら「沿岸から直ちに離れてください。公式情報を確認。」)"
-    urgent: true
-  dedup:
-    key: "SEEN の quake:{id}"
-    ttl: 7日
-    rule: "送信済みIDは絶対に再送しない・seenAddは送信前に実行"
-
-jma_warning_push_optional:
-  trigger: "WARN_PREFS が非空のときのみ有効"
-  source: "https://www.jma.go.jp/bosai/warning/data/warning/{pref}.json"
-  parse: "areaTypes→areas→warnings を走査し「警報/特別警報」のみ抽出(注意報は対象外)・'{area}：{name}{status}'配列に整形"
-  dedup: "SEEN の warn:{pref} にスナップショットJSON文字列を保存・差分検知"
-  first_run_rule: "初回(基準値が無いとき)は通知せず基準保存のみ(デプロイ直後の大量通知防止)"
+  bindings:
+    secrets: [VAPID_PRIVATE_KEY(Base64URL32バイト), ADMIN_TOKEN]
+    vars: [VAPID_PUBLIC_KEY(65バイトuncompressed), VAPID_SUB(mailto:), WARN_PREFS(県コードCSV・空で無効)]
+    kv: { SUBS: 購読情報(endpointのSHA-256hexキー), SEEN: 検知済みID(quake:{id}7日TTL+warn:{pref}スナップ3日+pending_queue_v3 24h) }
+  crypto: WebCrypto完結 — VAPID ES256 JWT(r||s生値) + RFC8291 aes128gcm(HKDF/CEK16/Nonce12/終端0x02/ヘッダsalt16+rs4096+ephemeral65)
+  hard_limits:
+    subrequest_budget: { free_plan_limit: 50/実行, budget: 40, overflow: KV送信待ちキュー→次回Cron最優先消化 }
+    concurrency: 8, retry: { targets: [429, 5xx, network], max: 2, backoff: 指数300ms }, payload_max: 3500文字(超過時body60文字切詰)
+  config_validation: GET / diagnostics に日本語の具体的修正案(problems配列)を表示
+  subscription_validation: endpoint=https/p256dh=65バイト0x04/auth=16バイト以上・NG自動削除+ログ
+  token_compare: SHA-256ダイジェストXOR照合(タイミング安全)
+  cron_flow: "*/5 * * * *" → ①設定検証 ②キュー最優先消化 ③p2pquake取得→buildPayloads→seen重複排除→送信(溢れenqueue) ④気象警報差分プッシュ(WARN_PREFS・初回基準保存のみ) ⑤構造化JSONログ
   notify:
-    urgent_title: "🚨 気象警報が発表されています（{pref}）"   # 特別警報を含む場合
-    normal_title: "⚠️ 気象警報が発表されています（{pref}）"
-    body: "先頭6件の警報一覧+「公式情報を確認してください」"
+    551: { title: "地震発生 最大震度{scale} {hypocenter}（M{mag}）", body: "津波状態｜都道府県別震度", urgent: 震度5弱以上 or Warning, min_scale: 30 }
+    552: { title: "🚨 津波に関する情報が発表", urgent: true }
+    jma: { urgent: "🚨 気象警報が発表されています（{pref}）", normal: "⚠️ ..." }
+  endpoints:
+    "GET /": 状態+diagnostics+subscribers+pending_queue
+    "GET /vapid": 公開鍵
+    "POST /subscribe": 購読登録(形式検証)
+    "POST /send": 手動一斉送信(X-Admin-Token)
+    "POST /check-now": cronCheck即時実行(X-Admin-Token)
+    "GET /stats": 統計
+  wrangler_toml: { name: alarm-pro-push, main: worker.js, compatibility_date: 2027-01-01,
+                   triggers: { crons: ["*/5 * * * *"] }, vars: 上記, kv_namespaces: [SUBS, SEEN],
+                   security_note: 秘密鍵とADMIN_TOKENはtomlに書かずsecret/Dash変数で登録(GitHubに置くため) }
 
-cron_flow:                           # ★scheduled() の実行順序(厳守)
-  interval: "*/5 * * * *"            # wrangler.toml [triggers] crons
-  step1: "設定検証(失敗ならskipped+problemsログで終了)"
-  step2: "budget={remaining:40} 初期化"
-  step3: "dequeuePending: 送信待ちキューを予算内で最優先消化"
-  step4: "p2pquake取得(予算1消費)→buildPayloads→古い順に: seenHas確認→seenAdd→sendOrQueue(溢れ分enqueue)"
-  step5: "checkJmaWarnings(オプション・予算の最後1はp2pquake分として温存)"
-  step6: "構造化ログ出力({budget_left, pending, quake, jma})"
+# ================================================================
+# SECTION 6: README.md
+# ================================================================
+readme:
+  sections: [機能一覧表, ファイル構成+システム構成図(ASCII), データソース表,
+             セットアップ手順(A: GitHub Pages→L1/L2, B: Cloudflare接続→L3),
+             Cloudflare接続手順(GitHub→Workers&Pages→Import existing project→Connect to GitHub→Deploy→
+             DashでKV作成→Settings BindingsでSUBS/SEEN追加→VariablesでVAPID_PUBLIC_KEY(Text)/VAPID_SUB(Text)/
+             VAPID_PRIVATE_KEY(Secret)/ADMIN_TOKEN(Secret)→Cron Triggers "*/5 * * * *"確認),
+             通知レベル表(L1=表示中リアルタイム/L2=閉じても15分監視/L3=完全終了でも即通知),
+             トラブルシューティング(LED赤=ポーリング正常/通知無音=OS設定/L3 failed=購読未登録/
+             unauthorized=ADMIN_TOKEN不一致/Cron未動作=toml確認),
+             免責, ライセンスMIT+データ出典(気象庁出典明記必須/p2pquake/Open-Meteo CC BY 4.0)]
 
-http_endpoints:                      # fetch ハンドラ
-  "GET /":
-    purpose: 状態+診断
-    response: "{service, ok, diagnostics:{ok, problems[]}, cron, budget_per_run:40, features:{quake_push, jma_warning_push}, subscribers, pending_queue}"
-    diagnostics_note: "設定ミスをここで即座に可視化(開発者はまずGET /を見る)"
-  "GET /vapid":        { response: "{publicKey}", use: "index.html側が動的取得してもよい" }
-  "POST /subscribe":
-    input: "subscription JSON"
-    validation: "validateSubscription(形式検証)・NG は400+日本語理由"
-    key: "endpointのSHA-256 hex"
-    store: "{...sub, registered_at: ISO}"
-  "POST /send":
-    auth: "X-Admin-Token(タイミング安全比較)"
-    input: "{title?, body?, urgent?}"
-    behavior: "sendAll(予算40・デフォルト文あり)・結果{sent,failed,removed,deferred}返却+ログ"
-  "POST /check-now":  { auth: X-Admin-Token, behavior: "cronCheck()を即時実行して結果返却(Cron待たずにテスト可)" }
-  "GET /stats":       { response: "{subscribers, pending_queue, push_ready}" }
-  OPTIONS:            CORS プリフライト(Access-Control-Allow-Origin: "*"・Headers: Content-Type, X-Admin-Token)
-  fallback: "404 {ok:false,error:'not found'} / 例外は500+構造化ログ"
-
-wrangler_toml_spec:
-  name: "alarm-pro-push"
-  main: "worker.js"
-  compatibility_date: "2027-01-01"
-  triggers:
-    crons: ["*/5 * * * *"]
-  vars: [VAPID_PUBLIC_KEY, VAPID_SUB, WARN_PREFS]
-  kv_namespaces: [{binding: SUBS}, {binding: SEEN}]
-  comments_in_toml:
-    - "秘密鍵とADMIN_TOKENはvarsに書かず wrangler secret put で登録(セキュリティ)"
-    - "KVは npx wrangler kv namespace create SUBS/SEEN で作成しidを貼る"
-    - "無料枠の目安: リクエスト10万/日・サブリクエスト50/実行(予算40+キューで対策済み)・KV書込1000/日"
-
-deploy_procedure:                    # README/応答に含める手順
-  - "npm install -g wrangler && wrangler login"
-  - "npx web-push generate-vapid-keys (1回だけ・PublicKey=toml側/PrivateKey=secret側)"
-  - "wrangler kv namespace create SUBS / SEEN → idをtomlへ"
-  - "wrangler secret put VAPID_PRIVATE_KEY / wrangler secret put ADMIN_TOKEN"
-  - "tomlのVAPID_PUBLIC_KEYにPublicKeyを貼り wrangler deploy"
-  - "curl https://...workers.dev/ で ok:true と diagnostics空配列を確認"
-  - "index.html側: VAPID_PUBLIC_KEY と PUSH_SERVER_URL(末尾 /subscribe)の2行設定"
-  test:
-    - "POST /send で手動一斉送信(スマホで事前に購読登録)→通知到達確認"
-    - "POST /check-now でCron処理即時実行"
-    - "GET /stats で購読数・キュー・push_ready確認"
-
-acceptance_check:                    # 検収条件(このリスト全て満たすこと)
-  - WebCryptoのみでVAPID ES256 JWT署名+RFC8291 aes128gcm暗号化が完結(ライブラリ0)
-  - サブリクエスト予算40+送信待ちキューで50件制限を超えても落ちない
-  - 設定検証が GET / diagnostics に日本語で表示される
-  - 購読形式検証+不正購読自動削除+429/5xxリトライ
-  - 地震(震度3以上)/津波の重複通知なし(SEEN管理・7日TTL)
-  - WARN_PREFS設定時は気象警報も差分プッシュ(初回基準保存のみ)
-  - Cronは5分ごと・構造化JSONログ
-  - node --check worker.js が通過する完全コード
-  rules: [省略禁止, 擬似コード禁止, ファイル名付きコードブロック全文出力, 日本語コメント付き]
+# ================================================================
+# SECTION 7: 検収条件(全て満たすこと)
+# ================================================================
+acceptance_check:
+  - index.html: 機能21(connectWS/handlePacket/pollQuakes/pollTsunami/checkWarnings/checkHeatRain/
+                checkTyphoon/wbgtOf/startBGM/toggle24h/touchBoost/subscribePush/installApp/
+                enableBackgroundUI/startSiren等)を全搭載
+  - index.html: UI11(toggleTheme/applyTheme/data-theme/--emergency/--caution/--warn/
+                prefers-color-scheme/backdrop-filter/:has(.emergency)/reduced-motion等)を全搭載
+  - sw.js: オフライン起動+periodicsync+push受信+notificationclick・災害データ非キャッシュ
+  - worker.js: 予算40+キュー+設定検証+リトライ+安全比較+構造化ログ+気象警報オプション・WebCrypto完結
+  - wrangler.toml: cron5分・KV2つ・秘密はコメントで「Dash登録」指示
+  - README.md: 上記6セクション完備
+  - 全JS: node --check 通過
+  rules: [省略禁止, 擬似コード禁止, ファイル名付きコードブロックで全文出力, GitHubコピペで動く完全コード]
