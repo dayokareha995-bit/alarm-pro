@@ -1,0 +1,219 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ALARM PRO</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;min-height:100vh;
+ display:flex;flex-direction:column;
+ justify-content:center;align-items:center;
+ background:#111;color:white;
+ font-family:Arial,sans-serif;
+ text-align:center;padding:20px;
+}
+h1{font-size:42px;letter-spacing:5px}
+#status{font-size:22px;color:#0a84ff}
+button{
+ width:230px;padding:18px;margin:10px;
+ border:0;border-radius:12px;
+ font-size:20px;font-weight:bold;
+ color:white;background:#0a84ff;
+}
+#stop{background:#ff3b30;display:none}
+#reset{background:#555}
+.panel{
+ width:100%;max-width:350px;
+ background:#222;padding:20px;
+ border-radius:15px;margin:15px;
+}
+#meter{
+ height:15px;background:#444;
+ border-radius:20px;overflow:hidden;
+}
+#bar{height:100%;width:0%;background:#0a84ff}
+video{width:100%;max-width:300px;border-radius:12px}
+.alert{animation:flash .3s infinite}
+@keyframes flash{
+ 0%{background:#ff0000}
+ 50%{background:#111}
+ 100%{background:#ff0000}
+}
+small{color:#aaa}
+</style>
+</head>
+<body>
+
+<h1>ALARM PRO</h1>
+<div id="status">READY</div>
+
+<div class="panel">
+ <p>CAMERA BRIGHTNESS</p>
+ <div id="meter"><div id="bar"></div></div>
+ <p id="value">0%</p>
+ <p id="info">待機中</p>
+</div>
+
+<button id="go">START</button>
+<button id="stop">STOP ALARM</button>
+<button id="reset">RESET</button>
+
+<video id="v" autoplay playsinline muted></video>
+<canvas id="c" width="20" height="20" hidden></canvas>
+
+<small>ALARM PRO SYSTEM</small>
+
+<script>
+let ctx,osc,gain,stream;
+let armed=false,alarm=false;
+let loop=null,flashTimer=null;
+let audioReady=false;
+
+const st=document.getElementById("status");
+const go=document.getElementById("go");
+const stop=document.getElementById("stop");
+const reset=document.getElementById("reset");
+const v=document.getElementById("v");
+const c=document.getElementById("c");
+const bar=document.getElementById("bar");
+const value=document.getElementById("value");
+const info=document.getElementById("info");
+const cctx=c.getContext("2d");
+
+go.onclick=async()=>{
+ try{
+  ctx=new(window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  audioReady=true;
+
+  stream=await navigator.mediaDevices.getUserMedia({
+   video:{facingMode:"user"},
+   audio:false
+  });
+
+  v.srcObject=stream;
+  await v.play();
+
+  go.style.display="none";
+  st.textContent="MONITORING";
+  info.textContent="暗くなるのを待っています";
+
+  loop=setInterval(check,100);
+
+ }catch(e){
+  st.textContent="CAMERA ERROR";
+  info.textContent="カメラの許可とHTTPS接続を確認してください";
+  console.error(e);
+ }
+};
+
+function check(){
+ if(!v.videoWidth)return;
+
+ cctx.drawImage(v,0,0,20,20);
+ const d=cctx.getImageData(0,0,20,20).data;
+
+ let sum=0;
+ for(let i=0;i<d.length;i+=4){
+  sum+=d[i]+d[i+1]+d[i+2];
+ }
+
+ const avg=sum/(400*3);
+ const percent=Math.round(avg/255*100);
+
+ bar.style.width=percent+"%";
+ value.textContent=percent+"%";
+
+ if(!armed && avg<15){
+  armed=true;
+  st.textContent="LOCKED";
+  info.textContent="検知システム作動中";
+ }
+ else if(armed && !alarm && avg>40){
+  trigger();
+ }
+}
+
+function trigger(){
+ if(alarm)return;
+
+ alarm=true;
+ st.textContent="ALERT!";
+ info.textContent="明るさの変化を検知しました";
+ document.body.classList.add("alert");
+ stop.style.display="block";
+
+ osc=ctx.createOscillator();
+ gain=ctx.createGain();
+
+ osc.type="square";
+ osc.frequency.value=2500;
+ gain.gain.value=0.15;
+
+ osc.connect(gain);
+ gain.connect(ctx.destination);
+ osc.start();
+
+ let high=true;
+ flashTimer=setInterval(()=>{
+  if(!alarm)return;
+  high=!high;
+  osc.frequency.setValueAtTime(
+   high?2500:1800,ctx.currentTime
+  );
+ },150);
+}
+
+function stopAlarm(){
+ alarm=false;
+ clearInterval(flashTimer);
+ flashTimer=null;
+
+ if(osc){
+  try{osc.stop()}catch(e){}
+  osc.disconnect();
+  osc=null;
+ }
+ if(gain){
+  gain.disconnect();
+  gain=null;
+ }
+
+ document.body.classList.remove("alert");
+ stop.style.display="none";
+ st.textContent="STOPPED";
+ info.textContent="アラーム停止";
+}
+
+stop.onclick=stopAlarm;
+
+reset.onclick=()=>{
+ stopAlarm();
+ clearInterval(loop);
+ loop=null;
+
+ if(stream){
+  stream.getTracks().forEach(track=>track.stop());
+  stream=null;
+ }
+
+ if(ctx){
+  ctx.close();
+  ctx=null;
+ }
+
+ armed=false;
+ audioReady=false;
+ v.srcObject=null;
+ go.style.display="block";
+ st.textContent="READY";
+ info.textContent="待機中";
+ bar.style.width="0%";
+ value.textContent="0%";
+};
+</script>
+</body>
+</html>
