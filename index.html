@@ -1,313 +1,353 @@
+
 <!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101722">
-<title>ALARM PRO DISASTER</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#08111f">
+<title>ALARM PRO DISASTER CENTER</title>
 <style>
 *{box-sizing:border-box}
-body{
- margin:0;background:#101722;color:#fff;
- font-family:-apple-system,BlinkMacSystemFont,sans-serif;
-}
-header{
- padding:22px 17px;background:#172435;
- border-bottom:1px solid #34445a;
-}
-.logo{font-size:25px;font-weight:900;letter-spacing:2px}
-.sub{color:#9db1c8;font-size:12px;margin-top:5px}
-main{padding:15px;max-width:850px;margin:auto}
-.panel{
- background:#1a2738;border:1px solid #34445a;
- border-radius:14px;padding:16px;margin-bottom:14px;
-}
-.status{font-size:24px;font-weight:bold;color:#55d99a}
-.muted{color:#aabbd0;font-size:13px}
-button,.link{
- display:inline-block;border:0;border-radius:9px;
- padding:13px;margin:4px 2px;
- background:#287ce5;color:white;
- font-size:14px;text-decoration:none;font-weight:bold;
-}
-.red{background:#d93838}
-.gray{background:#43536a}
-.grid{
- display:grid;grid-template-columns:repeat(2,1fr);gap:9px;
-}
-.tile{background:#25364b;border-radius:10px;padding:13px}
-.tile b{display:block;margin-bottom:5px}
-#events{display:flex;flex-direction:column;gap:9px}
-.event{
- background:#25364b;border-left:4px solid #55a7ff;
- border-radius:8px;padding:12px;
-}
-.event.warning{border-color:#ffb52e}
-.event.danger{border-color:#ff4141}
-.event h3{font-size:15px;margin:0 0 7px}
-.event p{font-size:13px;color:#c5d2e2;overflow-wrap:anywhere}
-.event a{color:#80bdff;font-size:12px}
-footer{text-align:center;color:#8091a7;padding:20px;font-size:11px}
-input,select{
- padding:12px;border-radius:8px;border:1px solid #52647a;
- background:#101722;color:white;font-size:15px;width:100%;
-}
+body{margin:0;background:#08111f;color:#eef5ff;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans JP",sans-serif}
+header{padding:20px;background:#101e32;border-bottom:1px solid #29405e}
+h1{font-size:21px;margin:0}
+.sub{color:#91a9c8;font-size:12px;margin-top:7px}
+main{padding:14px;max-width:850px;margin:auto}
+.panel{background:#122139;border:1px solid #29415f;border-radius:14px;padding:15px;margin-bottom:13px}
+.status{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;background:#e6aa3b;display:inline-block;margin-right:6px}
+button{border:0;border-radius:10px;padding:12px 14px;background:#245b9c;color:white;font-size:14px;font-weight:bold}
+button:active{opacity:.7}
+button.secondary{background:#30445f}
+button.red{background:#a52e3b}
+.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.big{font-size:25px;font-weight:bold;margin:12px 0}
+.small{font-size:12px;color:#9db1ca}
+#feed{max-height:440px;overflow:auto}
+.item{padding:12px 0;border-bottom:1px solid #293d58}
+.item:last-child{border:0}
+.item strong{display:block;margin-bottom:6px}
+.item p{font-size:13px;color:#c1d0e3;margin:5px 0;line-height:1.6}
+.time{font-size:11px;color:#8fa5c0}
+.alert{color:#ffbd69}
+.good{color:#72d7a0}
+.bad{color:#ff7b85}
+select{background:#203653;color:white;border:1px solid #45617f;border-radius:8px;padding:9px}
+a{color:#8ec5ff}
+footer{padding:20px;color:#849ab5;font-size:11px;line-height:1.7}
 </style>
 </head>
 <body>
-
 <header>
- <div class="logo">🚨 ALARM PRO</div>
- <div class="sub">JAPAN DISASTER MONITORING SYSTEM</div>
+  <h1>🚨 ALARM PRO</h1>
+  <div class="sub">DISASTER CENTER / JAPAN</div>
 </header>
 
 <main>
+  <section class="panel">
+    <div class="status">
+      <strong>システム状態</strong>
+      <span id="status"><i class="dot"></i>起動待機中</span>
+    </div>
+    <div class="big" id="clock">--:--:--</div>
+    <div class="small">最終確認：<span id="lastCheck">未確認</span></div>
+    <div class="small">取得間隔：30秒 / 気象庁高頻度フィード</div>
+    <div class="buttons">
+      <button onclick="startSystem()">監視スタート</button>
+      <button class="secondary" onclick="checkNow()">今すぐ確認</button>
+      <button class="red" onclick="stopSystem()">監視停止</button>
+    </div>
+  </section>
 
-<section class="panel">
- <div class="muted">SYSTEM STATUS</div>
- <div class="status" id="status">STARTING...</div>
- <p class="muted" id="updated">情報取得準備中</p>
- <p class="muted" id="clock"></p>
- <button onclick="refresh()">情報を更新</button>
- <button class="gray" onclick="soundTest()">音声テスト</button>
- <button class="red" onclick="stopSound()">音を停止</button>
-</section>
+  <section class="panel">
+    <strong>🔊 音声読み上げ設定</strong>
+    <p class="small">新しい災害関連情報を検知すると日本語で読み上げる。</p>
+    <div class="buttons">
+      <button onclick="enableVoice()">音声を有効にする</button>
+      <button class="secondary" onclick="testVoice()">読み上げテスト</button>
+      <button class="secondary" onclick="stopVoice()">読み上げ停止</button>
+    </div>
+    <p class="small">音声：落ち着いた公共放送風 / 日本語音声を使用</p>
+    <label class="small">読み上げ速度　
+      <select id="rate">
+        <option value="0.85">ゆっくり</option>
+        <option value="1" selected>標準</option>
+        <option value="1.1">少し速め</option>
+      </select>
+    </label>
+    <p id="voiceStatus" class="small">音声は未設定</p>
+  </section>
 
-<section class="panel">
- <b>📡 防災情報監視</b>
- <div class="grid" style="margin-top:12px">
-  <div class="tile"><b>🌏 地震</b><span id="eq">確認待ち</span></div>
-  <div class="tile"><b>🌊 津波</b><span id="ts">確認待ち</span></div>
-  <div class="tile"><b>🌧️ 気象</b><span id="wx">確認待ち</span></div>
-  <div class="tile"><b>🌋 火山</b><span id="vol">確認待ち</span></div>
-  <div class="tile"><b>🌪️ 台風・暴風</b><span id="ty">確認待ち</span></div>
-  <div class="tile"><b>🚨 その他</b><span id="other">確認待ち</span></div>
- </div>
-</section>
+  <section class="panel">
+    <strong>🌏 災害情報モニター</strong>
+    <div class="big" id="count">0 件</div>
+    <div class="small">このページを開いてから検知した新着情報</div>
+  </section>
 
-<section class="panel">
- <b>🔊 音声設定</b>
- <p class="muted">音声通知はページを開いている間の補助機能。</p>
- <label><input id="audio" type="checkbox"> 情報更新時の音声通知を有効にする</label>
- <p class="muted">音量</p>
- <input id="volume" type="range" min="0" max="100" value="35">
- <label><input id="speech" type="checkbox"> 音声読み上げを有効にする</label>
-</section>
+  <section class="panel">
+    <strong>📡 最新情報</strong>
+    <div id="feed" class="small" style="margin-top:12px">
+      監視を開始すると情報が表示される。
+    </div>
+  </section>
 
-<section class="panel">
- <b>📋 最新の防災情報</b>
- <p class="muted" id="count">取得前</p>
- <div id="events">
-  <p class="muted">情報を取得しています...</p>
- </div>
-</section>
+  <section class="panel">
+    <strong>🗾 公式防災情報</strong>
+    <div class="buttons">
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=warning')">気象警報</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=earthquake_map')">地震情報</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/nowc/')">雨雲レーダー</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=tsunami')">津波情報</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=typhoon')">台風情報</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/map.html#contents=volcano')">火山情報</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/risk/')">キキクル</button>
+      <button class="secondary" onclick="openPage('https://www.jma.go.jp/bosai/')">防災情報一覧</button>
+    </div>
+  </section>
 
-<section class="panel">
- <b>🌐 公式防災情報</b>
- <p><a class="link" href="https://www.jma.go.jp/bosai/" target="_blank">気象庁 防災情報</a></p>
- <p><a class="link" href="https://www.jma.go.jp/bosai/map.html" target="_blank">防災情報マップ</a></p>
- <p><a class="link" href="https://www.jma.go.jp/bosai/warning/" target="_blank">気象警報・注意報</a></p>
- <p><a class="link" href="https://www.jma.go.jp/bosai/quake/" target="_blank">地震情報</a></p>
- <p><a class="link" href="https://www.jma.go.jp/bosai/tsunami/" target="_blank">津波情報</a></p>
- <p><a class="link" href="https://www.bousai.go.jp/" target="_blank">内閣府 防災情報</a></p>
- <p><a class="link" href="https://www.fdma.go.jp/" target="_blank">消防庁</a></p>
-</section>
-
-<section class="panel">
- <b>📢 Jアラート関連情報</b>
- <p class="muted">
- このページはJアラートを直接受信しません。
- 国民保護情報などは公式発表を確認してください。
- </p>
- <a class="link" href="https://www.kokuminhogo.go.jp/" target="_blank">国民保護ポータル</a>
-</section>
-
-<section class="panel">
- <b>⚠️ 利用上の注意</b>
- <p class="muted">
- このシステムは防災情報確認の補助用です。
- 配信遅延・通信障害・ブラウザの制限があります。
- 緊急速報メール、自治体の避難情報、テレビ・ラジオ、
- 気象庁の公式発表を優先してください。
- 情報が表示されない場合も安全とは限りません。
- </p>
-</section>
-
+  <section class="panel">
+    <strong>⚠️ 大切なお知らせ</strong>
+    <p class="small">
+      このシステムは気象庁の公開XMLフィードを利用する試作モニター。
+      緊急地震速報の専用即時配信、自治体の避難指示、道路通行止めなど、
+      すべての情報を網羅するものではない。
+      通信障害・ブラウザの停止・バックグラウンド動作制限により
+      情報を受け取れない場合がある。
+      命に関わる判断は公式の緊急速報・自治体情報を優先すること。
+    </p>
+  </section>
 </main>
 
 <footer>
- ALARM PRO DISASTER EDITION<br>
- INFORMATION SOURCE: JAPAN METEOROLOGICAL AGENCY
+ALARM PRO DISASTER CENTER<br>
+Data source: Japan Meteorological Agency (JMA)<br>
+情報の取得に失敗した場合、情報なしを安全の意味として扱わない。
 </footer>
 
 <script>
-const feeds=[
- {url:"https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml",type:"地震・火山"},
- {url:"https://www.data.jma.go.jp/developer/xml/feed/extra.xml",type:"気象・警報"},
- {url:"https://www.data.jma.go.jp/developer/xml/feed/regular.xml",type:"定時情報"},
- {url:"https://www.data.jma.go.jp/developer/xml/feed/other.xml",type:"その他"}
+const feeds = [
+  "https://www.data.jma.go.jp/developer/xml/feed/extra.xml",
+  "https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml",
+  "https://www.data.jma.go.jp/developer/xml/feed/other.xml",
+  "https://www.data.jma.go.jp/developer/xml/feed/regular.xml"
 ];
 
-let seen=new Set();
-let audioContext=null;
-let alarmOsc=null;
-let busy=false;
+const keywords =
+/地震|震度|緊急地震速報|津波|大津波|噴火|火山|特別警報|警報|注意報|台風|大雨|豪雨|洪水|氾濫|土砂災害|竜巻|雷|暴風|高潮|大雪|暴風雪|記録的短時間|線状降水帯|顕著な大雨|熱中症|低温|大しけ|融雪|なだれ|火災|避難/;
 
-function clock(){
- document.getElementById("clock").textContent=
- new Date().toLocaleString("ja-JP");
+let timer = null;
+let running = false;
+let voiceReady = false;
+let known = new Set();
+let total = 0;
+let firstLoad = true;
+
+const $ = id => document.getElementById(id);
+
+function setStatus(text, color) {
+  $("status").innerHTML =
+    '<i class="dot" style="background:'+color+'"></i>'+text;
+}
+
+function clock() {
+  $("clock").textContent = new Date().toLocaleTimeString("ja-JP");
 }
 setInterval(clock,1000);
 clock();
 
-function category(title){
- if(/津波/.test(title))return "ts";
- if(/地震|震度|震源|緊急地震/.test(title))return "eq";
- if(/火山|噴火|降灰/.test(title))return "vol";
- if(/台風|暴風|竜巻/.test(title))return "ty";
- if(/大雨|洪水|大雪|気象|警報|注意報|土砂/.test(title))return "wx";
- return "other";
-}
-
-function level(title){
- if(/特別警報|大津波警報|津波警報|緊急地震速報/.test(title))
- return "danger";
- if(/警報|地震|津波|噴火|避難/.test(title))
- return "warning";
- return "";
-}
-
-function escapeHTML(s){
- return String(s).replace(/[&<>"']/g,c=>({
- "&":"&amp;","<":"&lt;",">":"&gt;",
- '"':"&quot;","'":"&#39;"
- })[c]);
-}
-
-function notify(title){
- if(!document.getElementById("audio").checked)return;
- playBeep();
- if(document.getElementById("speech").checked &&
- "speechSynthesis" in window){
+function enableVoice() {
+  if (!("speechSynthesis" in window)) {
+    $("voiceStatus").textContent = "このブラウザは音声読み上げに対応していない。";
+    return;
+  }
   speechSynthesis.cancel();
-  const u=new SpeechSynthesisUtterance(title);
-  u.lang="ja-JP";
+  const u = new SpeechSynthesisUtterance("音声読み上げを有効にしました。防災情報の監視を開始できます。");
+  u.lang = "ja-JP";
+  u.rate = Number($("rate").value);
   speechSynthesis.speak(u);
- }
+  voiceReady = true;
+  $("voiceStatus").textContent = "日本語音声の準備ができた。";
 }
 
-function playBeep(){
- try{
-  if(!audioContext)
-   audioContext=new(window.AudioContext||window.webkitAudioContext)();
-  if(audioContext.state==="suspended")audioContext.resume();
-  let osc=audioContext.createOscillator();
-  let gain=audioContext.createGain();
-  osc.type="sine";
-  osc.frequency.value=880;
-  gain.gain.value=Number(document.getElementById("volume").value)/100*0.2;
-  osc.connect(gain);
-  gain.connect(audioContext.destination);
-  osc.start();
-  osc.stop(audioContext.currentTime+0.35);
- }catch(e){console.log(e);}
+function speak(text) {
+  if (!voiceReady || !("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "ja-JP";
+  u.rate = Number($("rate").value);
+  u.pitch = 1;
+  speechSynthesis.speak(u);
 }
 
-function soundTest(){playBeep();}
-
-function stopSound(){
- if("speechSynthesis" in window)speechSynthesis.cancel();
+function testVoice() {
+  enableVoice();
+  speak("これはALARM PROの読み上げテストです。災害情報を確認してください。");
 }
 
-async function refresh(){
- if(busy)return;
- busy=true;
- document.getElementById("status").textContent="CHECKING...";
- let all=[];
- let errors=0;
+function stopVoice() {
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+}
 
- for(const feed of feeds){
-  try{
-   const response=await fetch(feed.url,{
-    cache:"no-store",
-    signal:AbortSignal.timeout(10000)
-   });
-   if(!response.ok)throw new Error("HTTP "+response.status);
+function soundAlert() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.value = 0.12;
+    osc.start();
+    setTimeout(()=>{osc.stop();ctx.close()},450);
+  } catch(e) {}
+}
 
-   const xml=await response.text();
-   const doc=new DOMParser().parseFromString(xml,"application/xml");
-   if(doc.querySelector("parsererror"))throw new Error("XML error");
+function openPage(url) {
+  window.open(url,"_blank");
+}
 
-   const entries=[...doc.querySelectorAll("entry")];
+function cleanText(s) {
+  return (s || "").replace(/<[^>]*>/g," ")
+    .replace(/\s+/g," ").trim();
+}
 
-   for(const entry of entries){
-    const title=entry.querySelector("title")?.textContent?.trim()||"タイトル不明";
-    const id=entry.querySelector("id")?.textContent?.trim()||title;
-    const updated=entry.querySelector("updated")?.textContent||"";
-    const link=entry.querySelector("link")?.getAttribute("href")||"https://www.jma.go.jp/bosai/";
-
-    all.push({title,id,updated,link,type:feed.type});
-   }
-  }catch(e){
-   errors++;
-   console.log(feed.type,e);
+function addItem(title, summary, updated, isNew) {
+  const div = document.createElement("div");
+  div.className = "item";
+  const strong = document.createElement("strong");
+  strong.textContent = (isNew ? "🆕 " : "") + title;
+  const p = document.createElement("p");
+  p.textContent = summary || "詳細は気象庁の公式ページを確認。";
+  const time = document.createElement("div");
+  time.className = "time";
+  time.textContent = updated || "";
+  div.append(strong,p,time);
+  $("feed").prepend(div);
+  while ($("feed").children.length > 50) {
+    $("feed").lastChild.remove();
   }
- }
+}
 
- if(all.length){
-  all.sort((a,b)=>new Date(b.updated)-new Date(a.updated));
+function announce(title, summary) {
+  total++;
+  $("count").textContent = total + " 件";
+  soundAlert();
+  const text = "防災情報をお知らせします。" +
+    title + "。" + (summary || "") +
+    "。詳しい情報は気象庁などの公式情報をご確認ください。";
+  speak(text);
+}
 
-  const fresh=all.filter(x=>!seen.has(x.id));
+async function fetchFeed(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(()=>controller.abort(),10000);
+  try {
+    const response = await fetch(url,{
+      cache:"no-store",
+      signal:controller.signal
+    });
+    if (!response.ok) throw new Error("HTTP "+response.status);
+    const xmlText = await response.text();
+    const xml = new DOMParser().parseFromString(xmlText,"text/xml");
+    if (xml.querySelector("parsererror")) throw new Error("XML解析失敗");
+    return [...xml.querySelectorAll("entry")].map(entry=>{
+      const get = name => {
+        const node = entry.getElementsByTagName(name)[0];
+        return node ? node.textContent.trim() : "";
+      };
+      return {
+        id:get("id"),
+        title:cleanText(get("title")),
+        summary:cleanText(get("summary")),
+        updated:get("updated")
+      };
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
-  for(const x of fresh)seen.add(x.id);
+async function checkNow() {
+  if (!running) return;
+  setStatus("情報確認中","#e6aa3b");
+  $("lastCheck").textContent = new Date().toLocaleString("ja-JP");
 
-  const categories={eq:0,ts:0,wx:0,vol:0,ty:0,other:0};
+  let success = 0;
+  let failures = 0;
+  let entries = [];
 
-  all.forEach(x=>categories[category(x.title)]++);
+  for (const url of feeds) {
+    try {
+      const list = await fetchFeed(url);
+      success++;
+      entries = entries.concat(list);
+    } catch(e) {
+      failures++;
+      console.warn("Feed error:",url,e);
+    }
+  }
 
-  Object.entries(categories).forEach(([key,n])=>{
-   document.getElementById(key).textContent=n+"件";
+  if (success === 0) {
+    setStatus("通信エラー・情報未取得","#ff5968");
+    addItem("通信エラー","公式情報を取得できない。安全確認は公式サイトや緊急速報で行うこと。",new Date().toLocaleString("ja-JP"),false);
+    return;
+  }
+
+  setStatus(failures ? "一部取得・一部失敗" : "監視中","#63d69b");
+
+  const sorted = entries.sort((a,b)=>
+    new Date(b.updated)-new Date(a.updated)
+  );
+
+  let fresh = [];
+
+  for (const item of sorted) {
+    if (!item.id || known.has(item.id)) continue;
+    known.add(item.id);
+    if (!keywords.test(item.title+" "+item.summary)) continue;
+    fresh.push(item);
+  }
+
+  if (firstLoad) {
+    firstLoad = false;
+    sorted.forEach(x=>{if(x.id)known.add(x.id)});
+    $("feed").innerHTML = "";
+    sorted.filter(x=>keywords.test(x.title+" "+x.summary))
+      .slice(0,15)
+      .reverse()
+      .forEach(x=>addItem(x.title,x.summary,x.updated,false));
+    if (!$("feed").children.length) {
+      addItem("現在表示できる災害関連情報はありません",
+        "これは情報が発表されていないことを保証する表示ではありません。","",false);
+    }
+    return;
+  }
+
+  fresh.reverse().forEach(item=>{
+    addItem(item.title,item.summary,item.updated,true);
+    announce(item.title,item.summary);
   });
-
-  document.getElementById("events").innerHTML=all.slice(0,35).map(x=>{
-   const lv=level(x.title);
-   return `<article class="event ${lv}">
-    <h3>${lv==="danger"?"🚨":lv==="warning"?"⚠️":"📄"} ${escapeHTML(x.title)}</h3>
-    <p>${escapeHTML(x.type)} / ${escapeHTML(x.updated)}</p>
-    <a href="${escapeHTML(x.link)}" target="_blank" rel="noopener">公式の詳細を確認 ↗</a>
-   </article>`;
-  }).join("");
-
-  document.getElementById("count").textContent=
-   "取得した情報："+all.length+"件 / 新着："+fresh.length+"件";
-
-  document.getElementById("status").textContent=
-   errors===0?"CONNECTED":"PARTIAL CONNECTION";
-
-  document.getElementById("updated").textContent=
-   "最終取得："+new Date().toLocaleTimeString("ja-JP");
-
-  // 新着情報は表示するだけ。タイトルだけで
-  // 実際の危険度や緊急性を断定しない。
-  if(fresh.length){
-   document.getElementById("updated").textContent+=
-    " / 新着情報あり";
-  }
-
- }else{
-  document.getElementById("status").textContent="CONNECTION ERROR";
-  document.getElementById("updated").textContent=
-   "公式フィードを取得できません。公式サイトを直接確認してください。";
-  document.getElementById("count").textContent="取得失敗";
-  document.getElementById("events").innerHTML=
-   '<p class="muted">通信またはブラウザの制限で情報を取得できませんでした。</p>';
- }
-
- busy=false;
 }
 
-refresh();
-setInterval(refresh,60000);
+function startSystem() {
+  if (running) return;
+  running = true;
+  setStatus("監視準備中","#e6aa3b");
+  checkNow();
+  timer = setInterval(checkNow,30000);
+}
+
+function stopSystem() {
+  running = false;
+  if (timer) clearInterval(timer);
+  timer = null;
+  setStatus("監視停止中","#9ba9bb");
+  stopVoice();
+}
+
+window.addEventListener("beforeunload",()=>{
+  if (timer) clearInterval(timer);
+});
 </script>
 </body>
 </html>
