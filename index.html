@@ -247,6 +247,9 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
     <p class="small">著作権フリーの生成BGM（穏やかな環境音）を流しながら監視できます。警報音のスタイルも選べます。BGMは通知音とは別チャンネルなので、警報時は両方鳴ります。</p>
     <div class="buttons">
       <button id="bgmBtn" onclick="startBGM()">🎵 BGM開始</button>
+      <label class="small">BGM音量
+        <input type="range" id="bgmVol" min="0" max="100" value="100" oninput="bgmVolume()" style="vertical-align:middle;width:110px">
+      </label>
       <button class="secondary" onclick="stopBGM()">BGM停止</button>
       <label class="small">警報音
         <select id="alertStyle">
@@ -279,6 +282,15 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
       <button onclick="checkHeatRain(true);checkTyphoon()">今すぐ確認</button>
     </div>
     <div id="heatArea" style="margin-top:10px"></div>
+  </section>
+
+  <section class="panel">
+    <strong>📊 リアルタイム社会モニター</strong>
+    <p class="small">CO2濃度・電力使用量・日経平均株価・日本の人口をリアルタイム表示します。</p>
+    <div class="buttons">
+      <button onclick="checkSocial(true)">今すぐ確認</button>
+    </div>
+    <div id="socialArea" style="margin-top:10px"></div>
   </section>
 
   <section class="panel">
@@ -819,6 +831,13 @@ async function checkTyphoon(){
 
 /* ================= 音楽（生成BGM・著作権フリー）・24時間モード ================= */
 let bgmNodes=null;
+function bgmVolume(){
+  /* 音量スライダー(0-100) → 即時反映(マスター音量を上書き) */
+  if(bgmNodes&&bgmNodes.master){
+    const vol=$("bgmVol")?Number($("bgmVol").value)/100:1;
+    bgmNodes.master.gain.value=0.16*vol;   /* 聞き取りやすい安全音量 */
+  }
+}
 function startBGM(){
   stopBGM();
   try{
@@ -872,6 +891,110 @@ function toggle24h(){
   }
 }
 
+/* ================= リアルタイム社会モニター(CO2・電力・日経・人口) ================= */
+let socialTimer=null;
+const POP_BASE=123801000;              /* 2025年国勢調査確報(2025年10月1日) */
+const POP_BASE_T=Date.UTC(2025,9,1);   /* 2025-10-01 */
+const POP_RATE=-1.49;                  /* 人/秒(5年間の減少ペース平均・推計) */
+function popNow(){
+  const t=(Date.now()-POP_BASE_T)/1000;
+  return Math.floor(POP_BASE+POP_RATE*t);
+}
+function popTick(){ const el=$("popNow"); if(el) el.textContent=popNow().toLocaleString("ja-JP")+" 人"; }
+setInterval(popTick,250);
+
+function workerBase(){
+  /* PUSH_SERVER_URLからWorkerのベースURLを導出(…/subscribe → …) */
+  return PUSH_SERVER_URL?PUSH_SERVER_URL.replace(/\/subscribe\/?$/,""):"";
+}
+async function proxyFetchText(url){
+  /* ①自分のWorkerの /proxy で取得(CORS不要) ②corsproxy.ioでフォールバック */
+  const w=workerBase();
+  const targets=w?[w+"/proxy?url="+encodeURIComponent(url),"https://corsproxy.io/?url="+encodeURIComponent(url)]
+                 :["https://corsproxy.io/?url="+encodeURIComponent(url)];
+  let lastErr=null;
+  for(const u of targets){
+    try{
+      const c=new AbortController(); const t=setTimeout(()=>c.abort(),12000);
+      try{ const r=await fetch(u,{cache:"no-store",signal:c.signal}); if(!r.ok) throw new Error("HTTP "+r.status); return await r.text(); }
+      finally{ clearTimeout(t); }
+    }catch(e){ lastErr=e; }
+  }
+  throw lastErr||new Error("proxy failed");
+}
+async function checkCO2(){
+  const p=PREFS.find(x=>wsSelPrefs.includes(x[0]))||PREFS[12];  /* 選択中の県(未選択なら東京) */
+  const j=await fetchJSON("https://air-quality-api.open-meteo.com/v1/air-quality?latitude="+p[2]+"&longitude="+p[3]+"&hourly=carbon_dioxide&forecast_days=1",12000);
+  const h=j.hourly; let co2=null, tstr="";
+  for(let i=h.time.length-1;i>=0;i--){ if(h.carbon_dioxide[i]!=null){ co2=h.carbon_dioxide[i]; tstr=h.time[i]; break; } }
+  return {co2,tstr,pref:p[1]};
+}
+function co2Level(v){ if(v==null) return {t:"データなし",cls:"n"}; if(v<415) return {t:"低め",cls:"n"}; if(v<=430) return {t:"標準",cls:"a"}; return {t:"高め(都市域)",cls:"w"}; }
+async function checkNikkei(){
+  const txt=await proxyFetchText("https://query2.finance.yahoo.com/v8/finance/chart/%5EN225?range=1d&interval=1d");
+  const j=JSON.parse(txt);
+  const m=j.chart.result[0].meta;
+  const price=m.regularMarketPrice, prev=m.chartPreviousClose||m.previousClose;
+  const diff=price-prev, pct=prev?(diff/prev*100):0;
+  return {price,diff,pct,updated:fmt(new Date(m.regularMarketTime*1000).toISOString())};
+}
+const TEPCO_URLS=["https://www.tepco.co.jp/forecast/html/images/juyo-1.csv","https://www.tepco.co.jp/forecast/html/images/juyo-d1.csv"];
+async function checkPower(){
+  /* TEPCO CSVはURL変更の可能性あり・複数候補をプロキシ経由で試行(失敗時はnull) */
+  for(const u of TEPCO_URLS){
+    try{
+      const txt=await proxyFetchText(u);
+      const lines=txt.split(/\r?\n/).filter(l=>/^20\d\d\//.test(l));
+      if(!lines.length) continue;
+      const last=lines[lines.length-1].split(",");
+      const usage=parseFloat(last[2]);
+      if(!isNaN(usage)&&usage>0) return {usage,when:last[0]+" "+last[1]};
+    }catch(e){}
+  }
+  return null;
+}
+function socialPopBlock(){
+  return '<div class="wblock"><strong>👥 日本の人口（リアルタイム推計）</strong><div class="big" style="font-size:22px;margin:8px 0" id="popNow">'+popNow().toLocaleString("ja-JP")+' 人</div>'
+    +'<div class="small">基準：2025年国勢調査確報 1億2380万1000人（2025年10月1日）＋減少ペース約1.5人/秒の推計カウンタ（正確な実測値ではない）</div></div>';
+}
+async function checkSocial(manual){
+  const area=$("socialArea"); if(!area) return;
+  let html="";
+  /* --- CO2濃度 --- */
+  try{
+    const c=await checkCO2(); const lv=co2Level(c.co2);
+    html+='<div class="wblock"><strong>🌫 CO2濃度／'+c.pref+'</strong><div style="margin-top:6px">'
+      +'<span class="chip '+lv.cls+'">'+(c.co2!=null?c.co2+" ppm":"データなし")+" "+lv.t+'</span></div>'
+      +'<div class="time" style="margin-top:4px">観測時刻：'+c.tstr+"（Open-Meteo CAMSモデル推定値）</div></div>";
+  }catch(e){ html+='<div class="wblock"><strong>🌫 CO2濃度</strong><div class="small" style="margin-top:6px">取得失敗</div></div>'; }
+  /* --- 電力使用量 --- */
+  try{
+    const p=await checkPower();
+    html+= p
+      ? '<div class="wblock"><strong>⚡ 電力使用量（東京電力管内）</strong><div style="margin-top:6px">'
+        +'<span class="chip a">'+p.usage+" 万kW</span></div>"
+        +'<div class="time" style="margin-top:4px">'+p.when+"｜使用率は"+'<a href="https://www.tepco.co.jp/forecast/" target="_blank">TEPCO公式</a>'+"で確認</div></div>"
+      : '<div class="wblock"><strong>⚡ 電力使用量</strong><div class="small" style="margin-top:6px">現在取得できません（CSVのURL変更の可能性）。'+'<a href="https://www.tepco.co.jp/forecast/" target="_blank">TEPCO公式</a>'+"で確認してください。</div></div>";
+  }catch(e){ html+='<div class="wblock"><strong>⚡ 電力使用量</strong><div class="small" style="margin-top:6px">取得不可</div></div>'; }
+  /* --- 日経平均 --- */
+  try{
+    const n=await checkNikkei();
+    html+='<div class="wblock"><strong>📈 日経平均株価</strong><div style="margin-top:6px">'
+      +'<span class="chip n">'+n.price.toLocaleString("ja-JP")+" 円</span>"
+      +'<span class="chip '+(n.diff>=0?"a":"s")+'">'+(n.diff>=0?"▲":"▼")+" "+Math.abs(n.diff).toFixed(1)+"（"+n.pct.toFixed(2)+"%）</span></div>"
+      +'<div class="time" style="margin-top:4px">更新：'+n.updated+"（Yahoo Finance経由・遅延の可能性あり）</div></div>";
+  }catch(e){ html+='<div class="wblock"><strong>📈 日経平均株価</strong><div class="small" style="margin-top:6px">取得不可（ブラウザから直接は取得できないため、L3のWorkerデプロイ時に /proxy 経由で取得できます）</div></div>'; }
+  /* --- 人口(推計カウンタ) --- */
+  html+=socialPopBlock();
+  area.innerHTML=html;
+  popTick();
+}
+/* 起動直後に人口カウンタだけ即表示 */
+(function(){
+  const a=$("socialArea"); if(!a) return;
+  a.innerHTML=socialPopBlock();
+})();
+
 /* ================= メイン ================= */
 function checkAll(manual){
   if(!running&&!manual) return;
@@ -889,6 +1012,8 @@ function startSystem(){
   startPolling();       /* 念のため常時フォールバック */
   if(!warnTimer) warnTimer=setInterval(()=>{ if(running){ checkWarnings(false); checkTyphoon(); } },60000);  /* タッチ中・操作中も常に実行 */
   if(!heatTimer) heatTimer=setInterval(()=>{ if(running) checkHeatRain(false); },600000);   /* 熱中症・雨量は10分ごと */
+  if(!socialTimer) socialTimer=setInterval(()=>{ if(running) checkSocial(false); },60000);  /* CO2・電力・日経は60秒ごと */
+  checkSocial(true);
   /* 常時監視の自動登録（インストール済みPWAなら静かに有効化） */
   if(navigator.serviceWorker){
     navigator.serviceWorker.ready.then(reg=>{
@@ -905,6 +1030,7 @@ function stopSystem(){
   stopPolling();
   if(warnTimer){clearInterval(warnTimer); warnTimer=null;}
   if(heatTimer){clearInterval(heatTimer); heatTimer=null;}
+  if(socialTimer){clearInterval(socialTimer); socialTimer=null;}
   stopSiren(); stopVoice();
   setStatus("監視停止中","#9ba9bb");
 }
