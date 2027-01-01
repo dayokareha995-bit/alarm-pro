@@ -1,219 +1,313 @@
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ALARM PRO</title>
+<meta name="theme-color" content="#101722">
+<title>ALARM PRO DISASTER</title>
 <style>
 *{box-sizing:border-box}
 body{
- margin:0;min-height:100vh;
- display:flex;flex-direction:column;
- justify-content:center;align-items:center;
- background:#111;color:white;
- font-family:Arial,sans-serif;
- text-align:center;padding:20px;
+ margin:0;background:#101722;color:#fff;
+ font-family:-apple-system,BlinkMacSystemFont,sans-serif;
 }
-h1{font-size:42px;letter-spacing:5px}
-#status{font-size:22px;color:#0a84ff}
-button{
- width:230px;padding:18px;margin:10px;
- border:0;border-radius:12px;
- font-size:20px;font-weight:bold;
- color:white;background:#0a84ff;
+header{
+ padding:22px 17px;background:#172435;
+ border-bottom:1px solid #34445a;
 }
-#stop{background:#ff3b30;display:none}
-#reset{background:#555}
+.logo{font-size:25px;font-weight:900;letter-spacing:2px}
+.sub{color:#9db1c8;font-size:12px;margin-top:5px}
+main{padding:15px;max-width:850px;margin:auto}
 .panel{
- width:100%;max-width:350px;
- background:#222;padding:20px;
- border-radius:15px;margin:15px;
+ background:#1a2738;border:1px solid #34445a;
+ border-radius:14px;padding:16px;margin-bottom:14px;
 }
-#meter{
- height:15px;background:#444;
- border-radius:20px;overflow:hidden;
+.status{font-size:24px;font-weight:bold;color:#55d99a}
+.muted{color:#aabbd0;font-size:13px}
+button,.link{
+ display:inline-block;border:0;border-radius:9px;
+ padding:13px;margin:4px 2px;
+ background:#287ce5;color:white;
+ font-size:14px;text-decoration:none;font-weight:bold;
 }
-#bar{height:100%;width:0%;background:#0a84ff}
-video{width:100%;max-width:300px;border-radius:12px}
-.alert{animation:flash .3s infinite}
-@keyframes flash{
- 0%{background:#ff0000}
- 50%{background:#111}
- 100%{background:#ff0000}
+.red{background:#d93838}
+.gray{background:#43536a}
+.grid{
+ display:grid;grid-template-columns:repeat(2,1fr);gap:9px;
 }
-small{color:#aaa}
+.tile{background:#25364b;border-radius:10px;padding:13px}
+.tile b{display:block;margin-bottom:5px}
+#events{display:flex;flex-direction:column;gap:9px}
+.event{
+ background:#25364b;border-left:4px solid #55a7ff;
+ border-radius:8px;padding:12px;
+}
+.event.warning{border-color:#ffb52e}
+.event.danger{border-color:#ff4141}
+.event h3{font-size:15px;margin:0 0 7px}
+.event p{font-size:13px;color:#c5d2e2;overflow-wrap:anywhere}
+.event a{color:#80bdff;font-size:12px}
+footer{text-align:center;color:#8091a7;padding:20px;font-size:11px}
+input,select{
+ padding:12px;border-radius:8px;border:1px solid #52647a;
+ background:#101722;color:white;font-size:15px;width:100%;
+}
 </style>
 </head>
 <body>
 
-<h1>ALARM PRO</h1>
-<div id="status">READY</div>
+<header>
+ <div class="logo">🚨 ALARM PRO</div>
+ <div class="sub">JAPAN DISASTER MONITORING SYSTEM</div>
+</header>
 
-<div class="panel">
- <p>CAMERA BRIGHTNESS</p>
- <div id="meter"><div id="bar"></div></div>
- <p id="value">0%</p>
- <p id="info">待機中</p>
-</div>
+<main>
 
-<button id="go">START</button>
-<button id="stop">STOP ALARM</button>
-<button id="reset">RESET</button>
+<section class="panel">
+ <div class="muted">SYSTEM STATUS</div>
+ <div class="status" id="status">STARTING...</div>
+ <p class="muted" id="updated">情報取得準備中</p>
+ <p class="muted" id="clock"></p>
+ <button onclick="refresh()">情報を更新</button>
+ <button class="gray" onclick="soundTest()">音声テスト</button>
+ <button class="red" onclick="stopSound()">音を停止</button>
+</section>
 
-<video id="v" autoplay playsinline muted></video>
-<canvas id="c" width="20" height="20" hidden></canvas>
+<section class="panel">
+ <b>📡 防災情報監視</b>
+ <div class="grid" style="margin-top:12px">
+  <div class="tile"><b>🌏 地震</b><span id="eq">確認待ち</span></div>
+  <div class="tile"><b>🌊 津波</b><span id="ts">確認待ち</span></div>
+  <div class="tile"><b>🌧️ 気象</b><span id="wx">確認待ち</span></div>
+  <div class="tile"><b>🌋 火山</b><span id="vol">確認待ち</span></div>
+  <div class="tile"><b>🌪️ 台風・暴風</b><span id="ty">確認待ち</span></div>
+  <div class="tile"><b>🚨 その他</b><span id="other">確認待ち</span></div>
+ </div>
+</section>
 
-<small>ALARM PRO SYSTEM</small>
+<section class="panel">
+ <b>🔊 音声設定</b>
+ <p class="muted">音声通知はページを開いている間の補助機能。</p>
+ <label><input id="audio" type="checkbox"> 情報更新時の音声通知を有効にする</label>
+ <p class="muted">音量</p>
+ <input id="volume" type="range" min="0" max="100" value="35">
+ <label><input id="speech" type="checkbox"> 音声読み上げを有効にする</label>
+</section>
+
+<section class="panel">
+ <b>📋 最新の防災情報</b>
+ <p class="muted" id="count">取得前</p>
+ <div id="events">
+  <p class="muted">情報を取得しています...</p>
+ </div>
+</section>
+
+<section class="panel">
+ <b>🌐 公式防災情報</b>
+ <p><a class="link" href="https://www.jma.go.jp/bosai/" target="_blank">気象庁 防災情報</a></p>
+ <p><a class="link" href="https://www.jma.go.jp/bosai/map.html" target="_blank">防災情報マップ</a></p>
+ <p><a class="link" href="https://www.jma.go.jp/bosai/warning/" target="_blank">気象警報・注意報</a></p>
+ <p><a class="link" href="https://www.jma.go.jp/bosai/quake/" target="_blank">地震情報</a></p>
+ <p><a class="link" href="https://www.jma.go.jp/bosai/tsunami/" target="_blank">津波情報</a></p>
+ <p><a class="link" href="https://www.bousai.go.jp/" target="_blank">内閣府 防災情報</a></p>
+ <p><a class="link" href="https://www.fdma.go.jp/" target="_blank">消防庁</a></p>
+</section>
+
+<section class="panel">
+ <b>📢 Jアラート関連情報</b>
+ <p class="muted">
+ このページはJアラートを直接受信しません。
+ 国民保護情報などは公式発表を確認してください。
+ </p>
+ <a class="link" href="https://www.kokuminhogo.go.jp/" target="_blank">国民保護ポータル</a>
+</section>
+
+<section class="panel">
+ <b>⚠️ 利用上の注意</b>
+ <p class="muted">
+ このシステムは防災情報確認の補助用です。
+ 配信遅延・通信障害・ブラウザの制限があります。
+ 緊急速報メール、自治体の避難情報、テレビ・ラジオ、
+ 気象庁の公式発表を優先してください。
+ 情報が表示されない場合も安全とは限りません。
+ </p>
+</section>
+
+</main>
+
+<footer>
+ ALARM PRO DISASTER EDITION<br>
+ INFORMATION SOURCE: JAPAN METEOROLOGICAL AGENCY
+</footer>
 
 <script>
-let ctx,osc,gain,stream;
-let armed=false,alarm=false;
-let loop=null,flashTimer=null;
-let audioReady=false;
+const feeds=[
+ {url:"https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml",type:"地震・火山"},
+ {url:"https://www.data.jma.go.jp/developer/xml/feed/extra.xml",type:"気象・警報"},
+ {url:"https://www.data.jma.go.jp/developer/xml/feed/regular.xml",type:"定時情報"},
+ {url:"https://www.data.jma.go.jp/developer/xml/feed/other.xml",type:"その他"}
+];
 
-const st=document.getElementById("status");
-const go=document.getElementById("go");
-const stop=document.getElementById("stop");
-const reset=document.getElementById("reset");
-const v=document.getElementById("v");
-const c=document.getElementById("c");
-const bar=document.getElementById("bar");
-const value=document.getElementById("value");
-const info=document.getElementById("info");
-const cctx=c.getContext("2d");
+let seen=new Set();
+let audioContext=null;
+let alarmOsc=null;
+let busy=false;
 
-go.onclick=async()=>{
+function clock(){
+ document.getElementById("clock").textContent=
+ new Date().toLocaleString("ja-JP");
+}
+setInterval(clock,1000);
+clock();
+
+function category(title){
+ if(/津波/.test(title))return "ts";
+ if(/地震|震度|震源|緊急地震/.test(title))return "eq";
+ if(/火山|噴火|降灰/.test(title))return "vol";
+ if(/台風|暴風|竜巻/.test(title))return "ty";
+ if(/大雨|洪水|大雪|気象|警報|注意報|土砂/.test(title))return "wx";
+ return "other";
+}
+
+function level(title){
+ if(/特別警報|大津波警報|津波警報|緊急地震速報/.test(title))
+ return "danger";
+ if(/警報|地震|津波|噴火|避難/.test(title))
+ return "warning";
+ return "";
+}
+
+function escapeHTML(s){
+ return String(s).replace(/[&<>"']/g,c=>({
+ "&":"&amp;","<":"&lt;",">":"&gt;",
+ '"':"&quot;","'":"&#39;"
+ })[c]);
+}
+
+function notify(title){
+ if(!document.getElementById("audio").checked)return;
+ playBeep();
+ if(document.getElementById("speech").checked &&
+ "speechSynthesis" in window){
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(title);
+  u.lang="ja-JP";
+  speechSynthesis.speak(u);
+ }
+}
+
+function playBeep(){
  try{
-  ctx=new(window.AudioContext||window.webkitAudioContext)();
-  await ctx.resume();
-  audioReady=true;
+  if(!audioContext)
+   audioContext=new(window.AudioContext||window.webkitAudioContext)();
+  if(audioContext.state==="suspended")audioContext.resume();
+  let osc=audioContext.createOscillator();
+  let gain=audioContext.createGain();
+  osc.type="sine";
+  osc.frequency.value=880;
+  gain.gain.value=Number(document.getElementById("volume").value)/100*0.2;
+  osc.connect(gain);
+  gain.connect(audioContext.destination);
+  osc.start();
+  osc.stop(audioContext.currentTime+0.35);
+ }catch(e){console.log(e);}
+}
 
-  stream=await navigator.mediaDevices.getUserMedia({
-   video:{facingMode:"user"},
-   audio:false
+function soundTest(){playBeep();}
+
+function stopSound(){
+ if("speechSynthesis" in window)speechSynthesis.cancel();
+}
+
+async function refresh(){
+ if(busy)return;
+ busy=true;
+ document.getElementById("status").textContent="CHECKING...";
+ let all=[];
+ let errors=0;
+
+ for(const feed of feeds){
+  try{
+   const response=await fetch(feed.url,{
+    cache:"no-store",
+    signal:AbortSignal.timeout(10000)
+   });
+   if(!response.ok)throw new Error("HTTP "+response.status);
+
+   const xml=await response.text();
+   const doc=new DOMParser().parseFromString(xml,"application/xml");
+   if(doc.querySelector("parsererror"))throw new Error("XML error");
+
+   const entries=[...doc.querySelectorAll("entry")];
+
+   for(const entry of entries){
+    const title=entry.querySelector("title")?.textContent?.trim()||"タイトル不明";
+    const id=entry.querySelector("id")?.textContent?.trim()||title;
+    const updated=entry.querySelector("updated")?.textContent||"";
+    const link=entry.querySelector("link")?.getAttribute("href")||"https://www.jma.go.jp/bosai/";
+
+    all.push({title,id,updated,link,type:feed.type});
+   }
+  }catch(e){
+   errors++;
+   console.log(feed.type,e);
+  }
+ }
+
+ if(all.length){
+  all.sort((a,b)=>new Date(b.updated)-new Date(a.updated));
+
+  const fresh=all.filter(x=>!seen.has(x.id));
+
+  for(const x of fresh)seen.add(x.id);
+
+  const categories={eq:0,ts:0,wx:0,vol:0,ty:0,other:0};
+
+  all.forEach(x=>categories[category(x.title)]++);
+
+  Object.entries(categories).forEach(([key,n])=>{
+   document.getElementById(key).textContent=n+"件";
   });
 
-  v.srcObject=stream;
-  await v.play();
+  document.getElementById("events").innerHTML=all.slice(0,35).map(x=>{
+   const lv=level(x.title);
+   return `<article class="event ${lv}">
+    <h3>${lv==="danger"?"🚨":lv==="warning"?"⚠️":"📄"} ${escapeHTML(x.title)}</h3>
+    <p>${escapeHTML(x.type)} / ${escapeHTML(x.updated)}</p>
+    <a href="${escapeHTML(x.link)}" target="_blank" rel="noopener">公式の詳細を確認 ↗</a>
+   </article>`;
+  }).join("");
 
-  go.style.display="none";
-  st.textContent="MONITORING";
-  info.textContent="暗くなるのを待っています";
+  document.getElementById("count").textContent=
+   "取得した情報："+all.length+"件 / 新着："+fresh.length+"件";
 
-  loop=setInterval(check,100);
+  document.getElementById("status").textContent=
+   errors===0?"CONNECTED":"PARTIAL CONNECTION";
 
- }catch(e){
-  st.textContent="CAMERA ERROR";
-  info.textContent="カメラの許可とHTTPS接続を確認してください";
-  console.error(e);
+  document.getElementById("updated").textContent=
+   "最終取得："+new Date().toLocaleTimeString("ja-JP");
+
+  // 新着情報は表示するだけ。タイトルだけで
+  // 実際の危険度や緊急性を断定しない。
+  if(fresh.length){
+   document.getElementById("updated").textContent+=
+    " / 新着情報あり";
+  }
+
+ }else{
+  document.getElementById("status").textContent="CONNECTION ERROR";
+  document.getElementById("updated").textContent=
+   "公式フィードを取得できません。公式サイトを直接確認してください。";
+  document.getElementById("count").textContent="取得失敗";
+  document.getElementById("events").innerHTML=
+   '<p class="muted">通信またはブラウザの制限で情報を取得できませんでした。</p>';
  }
-};
 
-function check(){
- if(!v.videoWidth)return;
-
- cctx.drawImage(v,0,0,20,20);
- const d=cctx.getImageData(0,0,20,20).data;
-
- let sum=0;
- for(let i=0;i<d.length;i+=4){
-  sum+=d[i]+d[i+1]+d[i+2];
- }
-
- const avg=sum/(400*3);
- const percent=Math.round(avg/255*100);
-
- bar.style.width=percent+"%";
- value.textContent=percent+"%";
-
- if(!armed && avg<15){
-  armed=true;
-  st.textContent="LOCKED";
-  info.textContent="検知システム作動中";
- }
- else if(armed && !alarm && avg>40){
-  trigger();
- }
+ busy=false;
 }
 
-function trigger(){
- if(alarm)return;
-
- alarm=true;
- st.textContent="ALERT!";
- info.textContent="明るさの変化を検知しました";
- document.body.classList.add("alert");
- stop.style.display="block";
-
- osc=ctx.createOscillator();
- gain=ctx.createGain();
-
- osc.type="square";
- osc.frequency.value=2500;
- gain.gain.value=0.15;
-
- osc.connect(gain);
- gain.connect(ctx.destination);
- osc.start();
-
- let high=true;
- flashTimer=setInterval(()=>{
-  if(!alarm)return;
-  high=!high;
-  osc.frequency.setValueAtTime(
-   high?2500:1800,ctx.currentTime
-  );
- },150);
-}
-
-function stopAlarm(){
- alarm=false;
- clearInterval(flashTimer);
- flashTimer=null;
-
- if(osc){
-  try{osc.stop()}catch(e){}
-  osc.disconnect();
-  osc=null;
- }
- if(gain){
-  gain.disconnect();
-  gain=null;
- }
-
- document.body.classList.remove("alert");
- stop.style.display="none";
- st.textContent="STOPPED";
- info.textContent="アラーム停止";
-}
-
-stop.onclick=stopAlarm;
-
-reset.onclick=()=>{
- stopAlarm();
- clearInterval(loop);
- loop=null;
-
- if(stream){
-  stream.getTracks().forEach(track=>track.stop());
-  stream=null;
- }
-
- if(ctx){
-  ctx.close();
-  ctx=null;
- }
-
- armed=false;
- audioReady=false;
- v.srcObject=null;
- go.style.display="block";
- st.textContent="READY";
- info.textContent="待機中";
- bar.style.width="0%";
- value.textContent="0%";
-};
+refresh();
+setInterval(refresh,60000);
 </script>
 </body>
 </html>
