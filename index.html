@@ -1,294 +1,185 @@
-/* ALARM PRO Push Server v2 — L3 完全自动プッシュ版
-   Cloudflare Workers + KV + Cron Triggers
-   - Cron(5分ごと)で p2pquake API をチェック → 新しい地震(震度3以上)・津波を検知
-   - 検知したら VAPID Web Push で全購読者へ即時送信
-   - 手動API(/subscribe /send /check-now)も併用可
-   - VAPID ES256 JWT + RFC 8291 aes128gcm 暗号化を WebCrypto で完結(外部ライブラリ不要)
+ # ============================================================
+# ALARM PRO Push Server v3 — L3 Production Build Specification
+# Cloudflare Workers + KV + Cron Triggers 完全自動プッシュサーバー
+# output: worker.js / wrangler.toml 完全コード(ファイル名付きコードブロック・全文)
+# constraint: 外部ライブラリ完全禁止・WebCryptoのみで暗号化完結・省略禁止・
+#             そのまま wrangler deploy で動く本番品質コード
+# ============================================================
 
-   シークレット(wrangler secret put で登録):
-     VAPID_PUBLIC_KEY   ※vars側に設定(Base64URL 65バイトuncompressed)
-     VAPID_PRIVATE_KEY  Base64URL 32バイト 秘密鍵(d)
-     ADMIN_TOKEN        /send・/check-now 用トークン
-     VAPID_SUB          mailto:連絡先 ※vars側に設定
-   KVバインディング: SUBS(購読情報) / SEEN(検知済み災害ID) */
+meta:
+  name: "ALARM PRO Push Server v3"
+  runtime: cloudflare_workers
+  purpose: |
+    日本の災害情報(p2pquake経由の地震・津波+気象庁警報オプション)を5分ごとに自動チェックし、
+    新規検知分を VAPID Web Push で全購読端末へ即時通知するL3プッシュサーバー。
+    アプリ完全終了状態でも通知が届く市販防災アプリ同等の到達性を実現する。
+  language: ja                        # 通知文・エラーメッセージ・コメントは日本語
+  deliverable_format: ファイル名付きコードブロックで全文出力・擬似コード/「...略」禁止
 
-const RS = 4096;                       /* aes128gcm レコードサイズ */
-const QUAKE_API = "https://api.p2pquake.net/v2/history?limit=15&codes=551,552";
-const MIN_SCALE_NOTIFY = 30;           /* 自動プッシュする最小震度(震度3) */
-const SCALE = {10:"1",20:"2",30:"3",40:"4",45:"5弱",50:"5強",55:"6弱",60:"6強",70:"7"};
-const TSUNAMI = {None:"津波の心配なし",Unknown:"津波の有無を確認中",Warning:"津波警報等が発表",Watch:"津波注意報"};
+environment_bindings:
+  secrets:                            # wrangler secret put で登録(varsに書かない)
+    VAPID_PRIVATE_KEY: { format: "Base64URL 32バイト", source: "npx web-push generate-vapid-keys の Private Key" }
+    ADMIN_TOKEN:       { format: "長いランダム文字列", used_by: ["/send", "/check-now"] }
+  vars:                               # wrangler.toml [vars] に記載
+    VAPID_PUBLIC_KEY: { format: "Base64URL 65バイト uncompressed(先頭0x04)", shared_with: "index.html側のVAPID_PUBLIC_KEYと同値" }
+    VAPID_SUB:        { format: "mailto:email 形式必須" }
+    WARN_PREFS:       { format: "県コードのカンマ区切り(例: 130000,140000)", default: "", empty_means: 気象警報プッシュ無効 }
+  kv_namespaces:
+    SUBS: 購読情報(キー=endpointのSHA-256 hex, 値=subscription JSON + registered_at)
+    SEEN: 検知済みID("quake:{id}" 7日TTL) + 警報スナップショット("warn:{pref}" 3日TTL) + 送信待ちキュー(pending_queue_v3, 24hTTL)
 
-/* ---------- Base64URL ---------- */
-function b64urlToBytes(s) {
-  s = s.replace(/-/g, "+").replace(/_/g, "/");
-  while (s.length % 4) s += "=";
-  const raw = atob(s);
-  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
-}
-function bytesToB64url(bytes) {
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
-    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-function concat(...arrays) {
-  const len = arrays.reduce((a, b) => a + b.length, 0);
-  const out = new Uint8Array(len);
-  let off = 0;
-  for (const a of arrays) { out.set(new Uint8Array(a), off); off += a.length; }
-  return out;
-}
-const enc = s => new TextEncoder().encode(s);
+hard_limits:                         # ★無料プラン対策(本プロンプトの最重要要件)
+  subrequests:
+    limit: "1実行あたり50件(無料プラン)"
+    budget: 40                       # 余裕を持った予算管理
+    overflow_action: 溢れた分をKV送信待ちキューへ退避→次回Cronで最優先消化(通知ロスト禁止)
+  concurrency: 8                     # 同時送信数(Workers同時オープン接続制限対策)
+  payload_size: { plaintext_max_chars: 3500, overflow_action: "bodyを60文字に切り詰め+「…(公式情報を確認)」付与(暗号化後4096バイト超過防止)" }
 
-/* ---------- HKDF ---------- */
-async function hkdf(ikm, salt, info, length) {
-  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "HKDF", hash: "SHA-256", salt, info }, key, length * 8);
-  return new Uint8Array(bits);
-}
+crypto_requirements:                 # ★全てWebCrypto APIで自前実装(npm web-push等のライブラリ禁止)
+  vapid_jwt:
+    alg: ES256
+    header: { typ: "JWT", alg: "ES256" }
+    payload: { aud: "プッシュエンドポイントのorigin", exp: "12時間後", sub: "$VAPID_SUB" }
+    signature: "WebCrypto ECDSA P-256 SHA-256 の r||s 生値出力をそのままBase64URL(VAPID要求形式)"
+  payload_encryption:
+    spec: "RFC 8291 aes128gcm"
+    steps:
+      1: エフェメラルECDH P-256鍵ペア生成→公開鍵をraw(65バイト)エクスポート
+      2: 購読のp256dh鍵とECDH共有秘密(256bit)導出
+      3: "PRK_key = HKDF(salt=auth, ikm=ecdh, info=\"WebPush: info\" + 0x00 + clientPub + ephemeralPub, 32)"
+      4: "CEK(16) = HKDF(PRK_key, salt16, \"Content-Encoding: aes128gcm\"+0x00, 16)"
+      5: "NONCE(12) = HKDF(PRK_key, salt16, \"Content-Encoding: nonce\"+0x00, 12)"
+      6: "平文 = JSON + 終端レコードマーカ0x02 → AES-GCM(iv=nonce, tag128)で暗号化"
+      7: "ヘッダ = salt(16) || rs(4=4096) || idlen(1) || ephemeral_pub(65) を前置して送信ボディ完成"
+  request_headers:
+    TTL: "2419200"
+    Urgency: "urgent時 high / 通常 normal"
+    Authorization: "vapid t={jwt}, k={VAPID_PUBLIC_KEY Base64URL}"
+    Content-Type: "application/octet-stream"
+    Content-Encoding: "aes128gcm"
 
-/* ---------- VAPID 鍵(JWK組み立て) ---------- */
-function vapidJwk(env) {
-  const pub = b64urlToBytes(env.VAPID_PUBLIC_KEY);   /* 65 bytes: 0x04||x||y */
-  const d = b64urlToBytes(env.VAPID_PRIVATE_KEY);    /* 32 bytes */
-  const b64 = b => bytesToB64url(b);
-  return {
-    pubRaw: pub,
-    privateJwk: {
-      kty: "EC", crv: "P-256", d: b64(d),
-      x: b64(pub.slice(1, 33)), y: b64(pub.slice(33, 65))
-    }
-  };
-}
+reliability_requirements:            # ★v3の本番強化ポイント(この6つを必ず実装)
+  config_validation:
+    timing: 全エンドポイント+Cron実行時
+    checks:
+      - "VAPID_PUBLIC_KEY: 65バイト・先頭0x04"
+      - "VAPID_PRIVATE_KEY: 32バイト"
+      - "VAPID_SUB: mailto:形式"
+      - "KVバインディング SUBS/SEEN 存在"
+      - "ADMIN_TOKEN 存在"
+    failure_display: "GET / の diagnostics.problems に日本語の具体的修正案付きで列挙(鍵生成コマンド名まで案内)"
+  subrequest_budget:
+    budget_counter: { initial: 40, decrement: "fetch1回ごと(JMA取得・プッシュ送信すべて)" }
+    pending_queue:
+      key: "pending_queue_v3 (KV/SEEN)"
+      ttl: 24h
+      cap: 500件
+      flow: "Cron冒頭で最優先消化→p2pquakeチェック→溢れ分enqueue"
+  subscription_validation:
+    before_encrypt: true
+    checks: "endpoint はhttps / keys.p256dh は65バイトuncompressed / keys.auth は16バイト以上"
+    on_invalid: "KVから自動削除+構造化ログ"
+  retry:
+    targets: [429, "5xx", network_error]
+    max_retries: 2
+    backoff: "指数(300ms, 600ms)"
+  token_compare: "タイミング安全比較(SHA-256ダイジェスト同士のXOR照合)"
+  structured_logging: "{ts, level, scope, ...data} のJSON形式・scopeは cron/send/queue/subscribe/fetch"
 
-/* ---------- VAPID JWT(ES256) ---------- */
-async function createVapidJWT(audience, env) {
-  const { privateJwk } = vapidJwk(env);
-  const header = bytesToB64url(enc(JSON.stringify({ typ: "JWT", alg: "ES256" })));
-  const payload = bytesToB64url(enc(JSON.stringify({
-    aud: audience, exp: Math.floor(Date.now() / 1000) + 43200, sub: env.VAPID_SUB
-  })));
-  const key = await crypto.subtle.importKey("jwk", privateJwk,
-    { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign(
-    { name: "ECDSA", hash: { name: "SHA-256" } }, key, enc(header + "." + payload));
-  /* WebCryptoの署名出力はr||s生値 → VAPIDが要求する形式そのもの */
-  return header + "." + payload + "." + bytesToB64url(sig);
-}
+disaster_detection:
+  source_api:
+    url: "https://api.p2pquake.net/v2/history?limit=15&codes=551,552"
+    headers: { "User-Agent": "ALARM-PRO-PushServer" }
+    order: "新しい順で返る→古い順に処理するためreverse()"
+  earthquake_551:
+    min_scale_notify: 30             # 震度3未満は対象外
+    scale_map: { 10: "1", 20: "2", 30: "3", 40: "4", 45: "5弱", 50: "5強", 55: "6弱", 60: "6強", 70: "7" }
+    title: "地震発生 最大震度{scale} {hypocenter}（M{mag}）"
+    body: "{津波状態(TSUNAMI日本語変換)}｜{pointsを都道府県グループ化した震度一覧}"
+    urgent_rule: "震度5弱以上 or domesticTsunami===Warning"
+  tsunami_552:
+    title: "🚨 津波に関する情報が発表"
+    body: "comments.freeFormComment(空なら「沿岸から直ちに離れてください。公式情報を確認。」)"
+    urgent: true
+  dedup:
+    key: "SEEN の quake:{id}"
+    ttl: 7日
+    rule: "送信済みIDは絶対に再送しない・seenAddは送信前に実行"
 
-/* ---------- ペイロード暗号化(RFC 8291 aes128gcm) ---------- */
-async function encryptPayload(subscription, plaintextBytes, env) {
-  const { pubRaw: asPubRaw } = vapidJwk(env);
-  const clientPub = b64urlToBytes(subscription.keys.p256dh);
-  const authSecret = b64urlToBytes(subscription.keys.auth);
+jma_warning_push_optional:
+  trigger: "WARN_PREFS が非空のときのみ有効"
+  source: "https://www.jma.go.jp/bosai/warning/data/warning/{pref}.json"
+  parse: "areaTypes→areas→warnings を走査し「警報/特別警報」のみ抽出(注意報は対象外)・'{area}：{name}{status}'配列に整形"
+  dedup: "SEEN の warn:{pref} にスナップショットJSON文字列を保存・差分検知"
+  first_run_rule: "初回(基準値が無いとき)は通知せず基準保存のみ(デプロイ直後の大量通知防止)"
+  notify:
+    urgent_title: "🚨 気象警報が発表されています（{pref}）"   # 特別警報を含む場合
+    normal_title: "⚠️ 気象警報が発表されています（{pref}）"
+    body: "先頭6件の警報一覧+「公式情報を確認してください」"
 
-  /* エフェメラル鍵ペア */
-  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-  const ephPubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+cron_flow:                           # ★scheduled() の実行順序(厳守)
+  interval: "*/5 * * * *"            # wrangler.toml [triggers] crons
+  step1: "設定検証(失敗ならskipped+problemsログで終了)"
+  step2: "budget={remaining:40} 初期化"
+  step3: "dequeuePending: 送信待ちキューを予算内で最優先消化"
+  step4: "p2pquake取得(予算1消費)→buildPayloads→古い順に: seenHas確認→seenAdd→sendOrQueue(溢れ分enqueue)"
+  step5: "checkJmaWarnings(オプション・予算の最後1はp2pquake分として温存)"
+  step6: "構造化ログ出力({budget_left, pending, quake, jma})"
 
-  /* ECDH共有秘密 */
-  const clientKey = await crypto.subtle.importKey("raw", clientPub, { name: "ECDH", namedCurve: "P-256" }, true, []);
-  const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits(
-    { name: "ECDH", public: clientKey }, eph.privateKey, 256));
+http_endpoints:                      # fetch ハンドラ
+  "GET /":
+    purpose: 状態+診断
+    response: "{service, ok, diagnostics:{ok, problems[]}, cron, budget_per_run:40, features:{quake_push, jma_warning_push}, subscribers, pending_queue}"
+    diagnostics_note: "設定ミスをここで即座に可視化(開発者はまずGET /を見る)"
+  "GET /vapid":        { response: "{publicKey}", use: "index.html側が動的取得してもよい" }
+  "POST /subscribe":
+    input: "subscription JSON"
+    validation: "validateSubscription(形式検証)・NG は400+日本語理由"
+    key: "endpointのSHA-256 hex"
+    store: "{...sub, registered_at: ISO}"
+  "POST /send":
+    auth: "X-Admin-Token(タイミング安全比較)"
+    input: "{title?, body?, urgent?}"
+    behavior: "sendAll(予算40・デフォルト文あり)・結果{sent,failed,removed,deferred}返却+ログ"
+  "POST /check-now":  { auth: X-Admin-Token, behavior: "cronCheck()を即時実行して結果返却(Cron待たずにテスト可)" }
+  "GET /stats":       { response: "{subscribers, pending_queue, push_ready}" }
+  OPTIONS:            CORS プリフライト(Access-Control-Allow-Origin: "*"・Headers: Content-Type, X-Admin-Token)
+  fallback: "404 {ok:false,error:'not found'} / 例外は500+構造化ログ"
 
-  /* PRK_key = HKDF(salt=auth, ikm=ecdh, info="WebPush: info\0"||client||ephemeral, 32) */
-  const prkKey = await hkdf(ecdhSecret, authSecret,
-    concat(enc("WebPush: info"), new Uint8Array(1), clientPub, ephPubRaw), 32);
+wrangler_toml_spec:
+  name: "alarm-pro-push"
+  main: "worker.js"
+  compatibility_date: "2027-01-01"
+  triggers:
+    crons: ["*/5 * * * *"]
+  vars: [VAPID_PUBLIC_KEY, VAPID_SUB, WARN_PREFS]
+  kv_namespaces: [{binding: SUBS}, {binding: SEEN}]
+  comments_in_toml:
+    - "秘密鍵とADMIN_TOKENはvarsに書かず wrangler secret put で登録(セキュリティ)"
+    - "KVは npx wrangler kv namespace create SUBS/SEEN で作成しidを貼る"
+    - "無料枠の目安: リクエスト10万/日・サブリクエスト50/実行(予算40+キューで対策済み)・KV書込1000/日"
 
-  /* CEK(16) と NONCE(12) */
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const cek = await hkdf(prkKey, salt, concat(enc("Content-Encoding: aes128gcm"), new Uint8Array(1)), 16);
-  const nonce = await hkdf(prkKey, salt, concat(enc("Content-Encoding: nonce"), new Uint8Array(1)), 12);
+deploy_procedure:                    # README/応答に含める手順
+  - "npm install -g wrangler && wrangler login"
+  - "npx web-push generate-vapid-keys (1回だけ・PublicKey=toml側/PrivateKey=secret側)"
+  - "wrangler kv namespace create SUBS / SEEN → idをtomlへ"
+  - "wrangler secret put VAPID_PRIVATE_KEY / wrangler secret put ADMIN_TOKEN"
+  - "tomlのVAPID_PUBLIC_KEYにPublicKeyを貼り wrangler deploy"
+  - "curl https://...workers.dev/ で ok:true と diagnostics空配列を確認"
+  - "index.html側: VAPID_PUBLIC_KEY と PUSH_SERVER_URL(末尾 /subscribe)の2行設定"
+  test:
+    - "POST /send で手動一斉送信(スマホで事前に購読登録)→通知到達確認"
+    - "POST /check-now でCron処理即時実行"
+    - "GET /stats で購読数・キュー・push_ready確認"
 
-  /* 平文 = JSON + 終端レコードマーカ 0x02 */
-  const content = concat(plaintextBytes, new Uint8Array([0x02]));
-  const aesKey = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
-  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: nonce, tagLength: 128 }, aesKey, content));
-
-  /* aes128gcm ヘッダ: salt(16) || rs(4) || idlen(1) || ephemeral_pub(65) */
-  const header = concat(salt,
-    new Uint8Array([0, 0, (RS >> 8) & 0xff, RS & 0xff]),
-    new Uint8Array([ephPubRaw.length]), ephPubRaw);
-
-  return concat(header, ciphertext);
-}
-
-/* ---------- 1購読者へ送信 ---------- */
-async function sendToSubscription(sub, payload, env) {
-  const endpoint = new URL(sub.endpoint);
-  const jwt = await createVapidJWT(endpoint.origin, env);
-  const { pubRaw } = vapidJwk(env);
-  const body = payload ? await encryptPayload(sub, enc(JSON.stringify(payload)), env) : null;
-  const headers = {
-    "TTL": "2419200",
-    "Urgency": payload && payload.urgent ? "high" : "normal",
-    "Authorization": `vapid t=${jwt}, k=${bytesToB64url(pubRaw)}`
-  };
-  if (body) {
-    headers["Content-Type"] = "application/octet-stream";
-    headers["Content-Encoding"] = "aes128gcm";
-  }
-  const res = await fetch(sub.endpoint, { method: "POST", headers, body: body || null });
-  if (res.status === 404 || res.status === 410) return { status: res.status, expired: true };
-  return { status: res.status, expired: false };
-}
-
-/* ---------- 全購読者へ一斉送信(KVページング) ---------- */
-async function sendAll(payload, env) {
-  let sent = 0, failed = 0, removed = 0;
-  let cursor;
-  do {
-    const page = await env.SUBS.list({ cursor });
-    cursor = page.list_complete ? undefined : page.cursor;
-    await Promise.allSettled(page.keys.map(async k => {
-      const raw = await env.SUBS.get(k.name);
-      if (!raw) return;
-      try {
-        const sub = JSON.parse(raw);
-        const r = await sendToSubscription(sub, payload, env);
-        if (r.expired) { await env.SUBS.delete(k.name); removed++; }
-        else if (r.status >= 200 && r.status < 300) sent++;
-        else failed++;
-      } catch (e) { await env.SUBS.delete(k.name); removed++; }
-    }));
-  } while (cursor);
-  return { sent, failed, removed };
-}
-
-/* ---------- 検知済みID管理(KV/SEEN・7日で自動消滅) ---------- */
-async function seenHas(env, id) { return !!(await env.SEEN.get(id)); }
-async function seenAdd(env, id) {
-  await env.SEEN.put(id, String(Date.now()), { expirationTtl: 60 * 60 * 24 * 7 });
-}
-
-/* ---------- 災害検知 → 通知ペイロード生成 ---------- */
-function buildPayloads(list) {
-  const payloads = [];
-  for (const x of (list || [])) {
-    if (!x.id) continue;
-    if (x.code === 551) {
-      const eq = x.earthquake || {}, hy = eq.hypocenter || {};
-      const sc = eq.maxScale || 0;
-      if (sc < MIN_SCALE_NOTIFY) continue;         /* 震度3未満は対象外 */
-      const mag = hy.magnitude != null ? hy.magnitude : "-";
-      const dep = hy.depth != null ? hy.depth : "-";
-      const tsu = TSUNAMI[eq.domesticTsunami] || "";
-      const groups = {};
-      (x.points || []).forEach(p => { (groups[p.pref] = groups[p.pref] || new Set()).add(SCALE[p.scale] || "?"); });
-      const pts = Object.keys(groups).map(k => `${k}（${[...groups[k]].join("・")}）`).join("、");
-      const urgent = sc >= 45 || eq.domesticTsunami === "Warning";
-      payloads.push({
-        id: x.id, urgent,
-        title: `地震発生 最大震度${SCALE[sc] || "-"} ${hy.name || "震源地不明"}（M${mag}）`,
-        body: `${tsu ? tsu + "｜" : ""}${pts || "詳細は気象庁の公式情報をご確認ください"}`
-      });
-    } else if (x.code === 552) {
-      payloads.push({
-        id: x.id, urgent: true,
-        title: "🚨 津波に関する情報が発表",
-        body: (x.comments && x.comments.freeFormComment) || "沿岸から直ちに離れてください。公式情報を確認。"
-      });
-    }
-  }
-  return payloads;
-}
-
-/* ---------- Cron本体(5分ごと) ---------- */
-async function cronCheck(env) {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
-    return { skipped: "VAPID keys not configured" };
-  }
-  const res = await fetch(QUAKE_API, { headers: { "User-Agent": "ALARM-PRO-PushServer" } });
-  if (!res.ok) return { error: "p2pquake HTTP " + res.status };
-  const list = await res.json();
-
-  /* 古い順に処理(APIは新しい順で返すため逆順) */
-  const payloads = buildPayloads([...(list || [])].reverse());
-  const results = [];
-  for (const p of payloads) {
-    if (await seenHas(env, p.id)) continue;        /* 送信済み → スキップ */
-    await seenAdd(env, p.id);
-    const r = await sendAll({ title: p.title, body: p.body, urgent: p.urgent }, env);
-    results.push({ id: p.id, title: p.title, ...r });
-  }
-  return { checked: (list || []).length, pushed: results.length, results };
-}
-
-/* ---------- ルーティング ---------- */
-const CORS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-Admin-Token"
-};
-
-export default {
-  /* ★ Cron Triggers が5分ごとに呼ぶ — L3の心臓部 */
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil(cronCheck(env).then(r => console.log("[cron]", JSON.stringify(r)))
-                           .catch(e => console.error("[cron]", String(e))));
-  },
-
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
-
-    try {
-      /* GET / — 状態確認 */
-      if (url.pathname === "/" && request.method === "GET") {
-        const count = (await env.SUBS.list()).keys.length;
-        return Response.json({
-          service: "ALARM PRO Push Server v2 (L3 auto-push)",
-          ok: true,
-          vapid_configured: !!env.VAPID_PUBLIC_KEY && !!env.VAPID_PRIVATE_KEY,
-          cron: "*/5 * * * * (p2pquake → auto push, min scale 3)",
-          subscribers: count,
-          endpoints: "POST /subscribe / POST /send (X-Admin-Token) / POST /check-now"
-        }, { headers: CORS });
-      }
-
-      /* GET /vapid — 公開鍵 */
-      if (url.pathname === "/vapid" && request.method === "GET") {
-        return Response.json({ publicKey: env.VAPID_PUBLIC_KEY || "" }, { headers: CORS });
-      }
-
-      /* POST /subscribe — 購読登録(ブラウザから) */
-      if (url.pathname === "/subscribe" && request.method === "POST") {
-        const sub = await request.json();
-        if (!sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) {
-          return Response.json({ ok: false, error: "invalid subscription" }, { status: 400, headers: CORS });
-        }
-        const digest = await crypto.subtle.digest("SHA-256", enc(sub.endpoint));
-        const key = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
-        await env.SUBS.put(key, JSON.stringify(sub));
-        return Response.json({ ok: true }, { headers: CORS });
-      }
-
-      /* POST /send — 手動一斉送信(管理トークン必須) */
-      if (url.pathname === "/send" && request.method === "POST") {
-        if (!env.ADMIN_TOKEN || request.headers.get("X-Admin-Token") !== env.ADMIN_TOKEN) {
-          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: CORS });
-        }
-        const body = await request.json().catch(() => ({}));
-        const result = await sendAll({
-          title: body.title || "ALARM PRO 災害情報",
-          body: body.body || "公式情報を確認してください。",
-          urgent: !!body.urgent
-        }, env);
-        return Response.json({ ok: true, ...result }, { headers: CORS });
-      }
-
-      /* POST /check-now — Cronを待たずに即チェック(管理トークン必須) */
-      if (url.pathname === "/check-now" && request.method === "POST") {
-        if (!env.ADMIN_TOKEN || request.headers.get("X-Admin-Token") !== env.ADMIN_TOKEN) {
-          return Response.json({ ok: false, error: "unauthorized" }, { status: 401, headers: CORS });
-        }
-        const r = await cronCheck(env);
-        return Response.json({ ok: true, ...r }, { headers: CORS });
-      }
-
-      return Response.json({ ok: false, error: "not found" }, { status: 404, headers: CORS });
-    } catch (e) {
-      return Response.json({ ok: false, error: String(e && e.message || e) }, { status: 500, headers: CORS });
-    }
-  }
-};
+acceptance_check:                    # 検収条件(このリスト全て満たすこと)
+  - WebCryptoのみでVAPID ES256 JWT署名+RFC8291 aes128gcm暗号化が完結(ライブラリ0)
+  - サブリクエスト予算40+送信待ちキューで50件制限を超えても落ちない
+  - 設定検証が GET / diagnostics に日本語で表示される
+  - 購読形式検証+不正購読自動削除+429/5xxリトライ
+  - 地震(震度3以上)/津波の重複通知なし(SEEN管理・7日TTL)
+  - WARN_PREFS設定時は気象警報も差分プッシュ(初回基準保存のみ)
+  - Cronは5分ごと・構造化JSONログ
+  - node --check worker.js が通過する完全コード
+  rules: [省略禁止, 擬似コード禁止, ファイル名付きコードブロック全文出力, 日本語コメント付き]
