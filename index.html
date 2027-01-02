@@ -1,4 +1,109 @@
-!DOCTYPE html>
+あなたは、モバイルブラウザ対応の防災情報ダッシュボードを実装する熟練したフロントエンドエンジニアです。
+
+添付または次に貼り付ける既存HTMLコード（ALARM PRO DISASTER CENTER）を基準にして、既存機能を壊さずに改修してください。ユーザーが求めていない機能を削除したり、見た目を大幅に変えたりしないでください。変更後の完成版はHTML単一ファイルとして動作するようにし、部分コードや差分ではなく、DOCTYPEから最後の</html>までの完全なコードを省略せずに出力してください。
+
+## アプリの目的
+日本国内の地震・津波・緊急地震速報・気象警報などを補助的に確認する、防災情報ダッシュボードです。災害情報は公式情報を優先し、本アプリは緊急速報の専用受信機ではなく、データの遅延・欠落があり得ることを画面に明記してください。「情報なし＝安全」と誤解させないでください。
+
+## 必ず維持・実装する機能
+
+### 1. 防災情報の監視
+- P2P地震情報のWebSocketと履歴APIから地震・津波・緊急地震速報を受信する。
+- WebSocketが利用できない場合はポーリング取得を使う。
+- 気象庁の公開JSONから地震・気象警報・注意報等を確認する。
+- 47都道府県の警報監視対象を複数選択でき、選択状態を端末内に保存する。
+- 気象警報の発表・更新などをフィード、画面内通知、通知API、読み上げ、警報音で知らせる。
+- 情報の重複通知を防ぎ、検知内容・発表時刻・情報源を表示する。
+- 気象庁などの公式情報へ移動できるリンクを設ける。
+
+### 2. 警報音と停止ボタン
+- 警報音が始まったとき、画面の一番上に固定された赤い警報バーを表示する。
+- 警報バー内に「アラームを止める」ボタンを用意する。
+- ボタンを押したら警報音、読み上げ、警報バーを止める。
+- 警報のたびにブラウザのconfirm()で「止めますか？ はい／いいえ」と聞かない。
+- 確認ダイアログを使わず、バーのボタンからすぐ止められるようにする。
+
+### 3. 画面点灯維持
+- Screen Wake Lock APIが使えるブラウザでは画面点灯維持を要求する。
+- 画面内にオン／オフ状態と取得できない場合の説明を表示し、状態は端末内に保存する。
+- タブが再表示されたときなどに、利用可能なら点灯維持を再取得する。
+- ただしブラウザやOSが保証しない機能（閉じたタブ、非対応ブラウザ、端末の省電力設定など）を永久に維持できると断言しない。
+- Wake Lockのオン／オフのためのalert()ダイアログを出さない。
+
+### 4. 場所・観測地点の選択
+- 「場所・観測地点の設定」パネルをページ上部に設ける。
+- 都道府県を47都道府県から選べる。
+- 選んだ都道府県に応じて市区町村（市・区・町・村）を選択できる。
+- 選んだ市区町村に応じて町丁目（利用可能な住所データ）を選べる。
+- 市区町村全体の代表地点も選べる。
+- 選択地点はlocalStorage等に保存し、次回表示時に復元する。
+- 選んだ地点の緯度・経度、地点名を表示し、その地点を気象関連のデータ取得に使う。
+- 警報監視対象の複数都道府県選択と、気象計算の観測地点選択は別設定であることを説明する。
+- 市区町村・町丁目の候補は無料公開のGeolonia住所データを利用する。例：
+  - 都道府県→市区町村一覧：`https://geolonia.github.io/japanese-addresses/api/ja.json`
+  - 市区町村→町丁目一覧：`https://geolonia.github.io/japanese-addresses/api/ja/<都道府県名>/<市区町村名>.json`
+  - パスの日本語部分はURLエンコードする。
+  - 町丁目データの座標フィールド `lat`, `lng` を使う。
+- Geolonia住所データの出典およびCC BY 4.0へのリンクを画面に表示する。
+- データを取得できない場合はアプリ全体を壊さず、エラーメッセージと利用可能な代表地点へのフォールバックを表示する。
+
+### 5. 熱中症・雨量・CO₂
+- 選んだ市区町村または町丁目の緯度・経度をOpen-Meteo等の無料公開APIに渡す。
+- 熱中症のWBGTは推定値であり、環境省の実測値や公式アラートと誤認させない。
+- 今日・明日のWBGT推定、時間雨量などを表示する。
+- CO₂値はモデル値・推定値であることを明記する。
+- APIの制限や一時的な失敗があっても、他機能は止めずに取得失敗と再試行の案内を表示する。
+
+### 6. 電力使用量
+- 東京電力の電力使用状況を、可能な範囲で公開データから取得する。
+- 公式CSVを第一候補とし、CORSなどで直接取得できない場合はフォールバックを使う。
+- フォールバックには、CORS許可のある公開JSON（例：`https://wonhongchang.github.io/tokyo-grid-ems/actual/YYYY-MM-DD.json`）を使える。`series`内の`actualMw`、`actualSource`、`usagePct`、`supplyMw`などのデータを確認し、実績値のみを実績として表示する。
+- 表示単位は万kWとMWを併記し、利用可能なら使用率と供給力も表示する。
+- 観測時刻・取得元・遅延の可能性を表示する。
+- 電力使用量は「この端末の消費電力」ではなく「東京電力管内の電力需要」であることを明確にする。
+- 取得できない場合は推測値を実測値のように表示しない。
+
+### 7. スマートフォン振動センサー
+- ページ上部に開閉式の「振動センサー（gal／kine／変位）」パネルを設ける。
+- DeviceMotion APIから加速度を取得し、gal（cm/s²）、kine（cm/s）、変位（mmまたはcm）を表示する。
+- 計測開始・停止、リセット、現在値、計測中最大値、推定震度の目安を表示する。
+- iOS等のセンサー許可が必要な環境では、ユーザーが「計測開始」を押した操作中に権限を要求する。
+- HTTPSが必要なこと、センサー非対応端末では使えないことを説明する。
+- 重力成分や積分ドリフトを完全には除去できないため、センサー値・震度は簡易推定であり、公式観測値や地震計の代わりではないことを明記する。
+- このセンサーを緊急地震速報や公式地震情報の代わりとして扱わない。
+
+### 8. 既存の補助機能・表示
+- ダーク／ライトテーマ切り替え。
+- 時刻表示、監視状態、データ取得元の接続状態。
+- 最新情報フィードと検知件数。
+- 音声読み上げ、ブラウザ通知のユーザー操作による有効化。
+- 画面点灯維持、24時間モード、監視開始・停止。
+- BGM、チル音、警報音テスト等の既存ボタンが既存コードにある場合は、壊さず維持する。
+- モバイルで押しやすく、縦長画面で読みやすい、既存のダークテーマを中心とするUI。
+
+## 技術・品質条件
+- HTML、CSS、JavaScriptを含む単一HTMLファイルとして動作させる。
+- APIキー、パスワード、有料API、秘密情報をコードに埋め込まない。
+- HTTPS、CORS、API停止、ネットワーク切断、JSON形式の違いなどを考慮してエラー処理とフォールバックを用意する。
+- 外部データの出典・更新頻度・精度上の制約を正直に記載する。
+- 位置情報の選択は利用者が手動で行い、ブラウザのGPS位置情報を勝手に取得しない。
+- XSSを避け、外部文字列を画面に入れるときは適切にエスケープする。
+- 変更後にJavaScript構文エラーがないことを確認する。
+- 可能であれば、モバイル画面で選択UI、警報停止ボタン、振動センサー、電力表示を実際に動作テストする。
+
+## 出力形式
+1. 完成した単一HTMLのコードを、最初の`<!DOCTYPE html>`から最後の`</html>`まで全部出力する。途中を「省略」「以下同様」としない。
+2. コードブロックは1つにまとめ、コード以外の説明は短くする。
+3. 外部APIの取得失敗や簡易推定値について、実際以上に正確・確実であると説明しない。
+
+これから既存のALARM PRO HTMLコードを貼り付けます。上記を満たす完全な改修版を作成してください。
+
+---
+
+以下が現在の完全なHTMLコードです。必要に応じて、このコードを維持したまま改修してください。
+
+```html
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
@@ -136,14 +241,37 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
 .chip.n{background:var(--chip-n);color:var(--muted)}
 @keyframes blink{50%{opacity:.35}}
 
-/* ================= 緊急赤帯 ================= */
+/* ================= 緊急赤帯（画面上部固定・アラーム停止ボタン付き） ================= */
 .warnband{
-  display:none;background:var(--emergency);color:#fff;
-  padding:11px 14px;font-weight:bold;text-align:center;
-  position:sticky;top:0;z-index:30;
-  box-shadow:0 4px 18px rgba(0,0,0,.4);
+  display:none;position:fixed;top:0;left:0;right:0;z-index:60;
+  background:var(--emergency);color:#fff;
+  padding:calc(10px + env(safe-area-inset-top)) 12px 10px;
+  font-weight:bold;text-align:center;
+  align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;
+  box-shadow:0 4px 18px rgba(0,0,0,.45);
 }
-.warnband.on{display:block;animation:blink 1.2s infinite}
+.warnband.on{display:flex}
+#warnbandText{animation:blink 1.2s infinite}
+.stopbtn{background:#fff;color:#b3122c;padding:10px 18px;font-size:15px;border-radius:10px;box-shadow:none;white-space:nowrap}
+body.warnon header{top:var(--wbH,56px)}
+
+/* ================= 場所選択 ================= */
+.locgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.locfield{display:flex;flex-direction:column;gap:5px;min-width:0}
+.locfield select{width:100%;min-height:42px}
+@media (max-width:560px){.locgrid{grid-template-columns:1fr}}
+
+/* ================= 振動センサー ================= */
+.sgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.scard{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:10px;text-align:center}
+.scard .lbl{font-size:11px;color:var(--muted);font-weight:bold}
+.scard .val{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;margin:4px 0 2px;letter-spacing:.3px}
+.scard .unit{font-size:11px;color:var(--muted);margin-left:2px}
+.scard .mx{font-size:11px;color:var(--dim)}
+.sbarwrap{height:8px;background:var(--panel2);border:1px solid var(--border);border-radius:6px;overflow:hidden;margin-top:10px}
+#svBar{height:100%;width:0;background:var(--dim);transition:width .1s,background .2s}
+.sest{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:13px}
+@media (max-width:430px){.sgrid{grid-template-columns:1fr 1fr}.scard:last-child{grid-column:1/-1}}
 
 /* ================= 県選択チップ ================= */
 .prefs{display:flex;flex-wrap:wrap;gap:5px;max-height:180px;overflow:auto;margin-top:10px;scrollbar-width:thin}
@@ -171,7 +299,10 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
 </style>
 </head>
 <body>
-<div id="warnband" class="warnband">🚨 警報レベルの情報を検知しています — 公式情報を確認してください</div>
+<div id="warnband" class="warnband" role="alert">
+  <span id="warnbandText">🚨 警報レベルの情報を検知しています — 公式情報を確認してください</span>
+  <button class="stopbtn" id="alarmStopBtn" onclick="stopSiren()">🔕 アラームを止める</button>
+</div>
 
 <header>
   <div class="hwrap">
@@ -184,6 +315,47 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
 </header>
 
 <main>
+  <section class="panel" id="locationPanel">
+    <strong>📍 場所・観測地点の設定</strong>
+    <p class="small">都道府県 → 市区町村 → 町丁目を選択できます。選んだ地点を熱中症・雨量・CO₂の計算に使います。警報の監視対象は「気象警報ウォッチ」で別に選択します。</p>
+    <div class="locgrid">
+      <label class="locfield small">都道府県
+        <select id="locPref" onchange="locationPrefChanged(false)"><option>読み込み中…</option></select>
+      </label>
+      <label class="locfield small">市区町村
+        <select id="locCity" onchange="locationCityChanged(false)" disabled><option>都道府県を選択してください</option></select>
+      </label>
+      <label class="locfield small">町丁目（任意）
+        <select id="locTown" onchange="locationTownChanged()" disabled><option>市区町村を選択してください</option></select>
+      </label>
+    </div>
+    <p class="small" id="locationStatus" aria-live="polite">住所データを読み込んでいます…</p>
+    <p class="small">市区町村・町丁目のデータ：<a href="https://geolonia.github.io/japanese-addresses/" target="_blank" rel="noopener">Geolonia 住所データ</a>（CC BY 4.0）。町丁目の代表点を使った概算です。</p>
+  </section>
+
+  <section class="panel" id="sensorPanel">
+    <div class="status">
+      <strong style="cursor:pointer" onclick="toggleSensorPanel()">📈 振動センサー（gal／kine／変位）</strong>
+      <span class="small" id="sensorMini">推定震度 0／最大 0.0 gal</span>
+      <button class="secondary" id="sensorToggle" onclick="toggleSensorPanel()">▼ 開く</button>
+    </div>
+    <div id="sensorBody" style="display:none">
+      <div class="buttons">
+        <button class="secondary" id="motionBtn" onclick="toggleMotion()">▶ 計測開始</button>
+        <button class="secondary" onclick="sensorReset()">リセット</button>
+      </div>
+      <p class="small" id="sensorStatus">端末の加速度センサーで、揺れの「加速度（gal）」「速度（kine）」「揺れ幅（変位）」を表示します。「計測開始」を押してください（スマホを平らな場所に置いて使います）。</p>
+      <div class="sgrid">
+        <div class="scard"><div class="lbl">加速度</div><div class="val"><span id="svGal">0.00</span><span class="unit">gal</span></div><div class="mx" id="svGalMax">最大 0.00</div></div>
+        <div class="scard"><div class="lbl">速度</div><div class="val"><span id="svKine">0.00</span><span class="unit">kine</span></div><div class="mx" id="svKineMax">最大 0.00</div></div>
+        <div class="scard"><div class="lbl">変位（揺れ幅）</div><div class="val"><span id="svMm">0.00</span><span class="unit" id="svMmUnit">mm</span></div><div class="mx" id="svMmMax">最大 0.00 mm</div></div>
+      </div>
+      <div class="sbarwrap"><div id="svBar"></div></div>
+      <div class="sest"><span>推定震度（目安）：<b id="svEstI">0</b></span><span class="small">計測中の最大：<b id="svMaxI">0</b></span></div>
+      <p class="small" style="margin-top:10px"><b>gal（ガル）</b>＝加速度（1 cm/s²）。「ドン！」という瞬間の衝撃で、感震ブレーカーやスマホアプリの判断に使われる値です。<br><b>kine（カイン）</b>＝速度（1 cm/s）。揺れの勢い・速さで、ガスメーターやエレベーターの停止基準に使われます。<br><b>mm／cm</b>＝変位（揺れの幅）。高層ビルや地盤の揺れ幅の目安です。<br>※スマホ内蔵センサーからの簡易推定で、ドリフト除去のためゆっくりした揺れは小さめに出ます。公式の観測値ではありません。</p>
+    </div>
+  </section>
+
   <section class="panel">
     <div class="status">
       <strong>システム状態</strong>
@@ -201,8 +373,9 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
       <button onclick="startSystem()">監視スタート</button>
       <button class="secondary" onclick="checkAll(true)">今すぐ確認</button>
       <button class="red" onclick="stopSystem()">監視停止</button>
-      <button class="secondary" onclick="toggleWake()">画面点灯維持</button>
+      <button class="secondary" id="wakeBtn" onclick="toggleWake()">画面点灯維持：オフ</button>
       <button class="warn" onclick="testAlarm()">⚠ 警報テスト</button>
+      <span id="wakeStatus" class="small" aria-live="polite">画面点灯維持：オフ</span>
       <button class="secondary" id="installBtn" style="display:none" onclick="installApp()">📥 アプリとして追加</button>
       <button class="secondary" id="bgBtn" onclick="enableBackgroundUI()">🔔 常時監視（閉じても動作）</button>
     </div>
@@ -312,7 +485,7 @@ footer{padding:24px 20px calc(24px + env(safe-area-inset-bottom));color:var(--di
 
   <section class="panel">
     <strong>🌡 熱中症・大雨・台風ウォッチ</strong>
-    <p class="small">選択した都道府県について、熱中症（WBGT推定・今日/明日の最大値）、時間雨量、台風関連の予報表現を監視します。</p>
+    <p class="small">「場所・観測地点の設定」で選んだ市区町村／町丁目について、熱中症（WBGT推定・今日/明日）、時間雨量を表示します。台風・気象警報の監視対象は下の都道府県選択を使います。</p>
     <div class="buttons">
       <button onclick="checkHeatRain(true);checkTyphoon()">今すぐ確認</button>
     </div>
@@ -395,7 +568,7 @@ const TSUNAMI_TXT={None:"津波の心配なし",Unknown:"津波の有無を確�
 /* ================= 状態 ================= */
 let ws=null, wsOk=false, wsRetry=0, wsTimer=null;
 let pollTimer=null, warnTimer=null, heatTimer=null, running=false;
-let voiceReady=false, wakeLock=null, audioCtx=null, sirenTimer=null;
+let voiceReady=false, wakeLock=null, wakeRequestPending=false, wakeRetryTimer=null, audioCtx=null, sirenTimer=null;
 let known=new Set(), quakeSeen=new Set(), warnSnap={}, total=0, firstLoad=true;
 try{ (JSON.parse(localStorage.getItem("apKnown")||"[]")).forEach(x=>known.add(x)); }catch(e){}
 try{ quakeSeen=new Set(JSON.parse(localStorage.getItem("apQuake")||"[]")); }catch(e){}
@@ -511,27 +684,178 @@ function startSiren(level){ /* level: "s"=特別警報/J-Alert / "tsunami"=津�
   else if(style==="bell"){ blast=()=>{ beep(1568,.12,.16,0); beep(1568,.12,.12,.18); }; interval=1200; }
   else { blast=()=>{ beep(620,.5,.16,0); beep(880,.5,.16,.55); }; interval=1600; }
   blast(); sirenTimer=setInterval(blast,interval);
-  $("warnband").classList.add("on");
   const lvlName=level==="s"?"特別警報":level==="tsunami"?"津波":level==="eew"?"緊急地震速報":level==="typhoon"?"台風":level==="a"?"注意報":"警報";
-  if(!testMode) setTimeout(()=>{ if(confirm(lvlName+"レベルの情報を検知しました。警報音を停止しますか？")) stopSiren(); },600);
+  /* 確認ダイアログは出さず、画面上部の赤いバーで知らせる。バー上の「アラームを止める」で停止。 */
+  showWarnband(lvlName+"レベルの情報を検知しました");
 }
-function stopSiren(){ if(sirenTimer){clearInterval(sirenTimer); sirenTimer=null;} $("warnband").classList.remove("on"); }
+function showWarnband(label){
+  const w=$("warnband"), t=$("warnbandText");
+  if(t) t.textContent="🚨 "+label+" — 公式情報を確認してください";
+  w.classList.add("on"); document.body.classList.add("warnon");
+  requestAnimationFrame(()=>{
+    const h=w.offsetHeight||56;
+    document.body.style.setProperty("--wbH",h+"px");
+    document.body.style.paddingTop=h+"px";
+  });
+}
+function hideWarnband(){
+  $("warnband").classList.remove("on"); document.body.classList.remove("warnon");
+  document.body.style.paddingTop=""; document.body.style.setProperty("--wbH","0px");
+}
+function stopSiren(){
+  const was=!!sirenTimer||$("warnband").classList.contains("on");
+  if(sirenTimer){clearInterval(sirenTimer); sirenTimer=null;}
+  hideWarnband();
+  if(was&&"speechSynthesis" in window){ try{speechSynthesis.cancel();}catch(e){} }
+  if(navigator.setAppBadge){ try{navigator.clearAppBadge();}catch(e){} }
+}
 
-/* ================= Wake Lock（画面点灯維持・触ると自動復帰） ================= */
+/* ================= Wake Lock（画面点灯維持・解除時に再取得） ================= */
 let wakeDesired=false;
+function updateWakeUI(message){
+  const btn=$("wakeBtn"), status=$("wakeStatus");
+  const state=wakeDesired?(wakeLock?"オン":"オン（再接続待ち）"):"オフ";
+  if(btn) btn.textContent="画面点灯維持："+(wakeDesired?"オン":"オフ");
+  if(status) status.textContent=message||("画面点灯維持："+state+(wakeDesired&&!wakeLock?"。画面を開いたままお待ちください。":""));
+}
+function scheduleWakeRetry(){
+  if(wakeRetryTimer){clearTimeout(wakeRetryTimer);wakeRetryTimer=null;}
+  if(wakeDesired&&document.visibilityState==="visible"){
+    wakeRetryTimer=setTimeout(()=>{wakeRetryTimer=null;requestWake();},15000);
+  }
+}
 async function requestWake(){
-  try{ wakeLock=await navigator.wakeLock.request("screen");
-    wakeLock.addEventListener("release",()=>{ wakeLock=null; });
-  }catch(e){}
+  if(!wakeDesired||wakeLock||wakeRequestPending||document.visibilityState!=="visible") return;
+  if(!("wakeLock" in navigator)){ updateWakeUI("このブラウザは画面点灯維持に非対応です。"); return; }
+  wakeRequestPending=true;
+  try{
+    const lock=await navigator.wakeLock.request("screen");
+    wakeLock=lock;
+    lock.addEventListener("release",()=>{
+      if(wakeLock===lock) wakeLock=null;
+      if(wakeDesired){updateWakeUI();scheduleWakeRetry();}
+    },{once:true});
+    updateWakeUI("画面点灯維持：オン");
+  }catch(e){
+    wakeLock=null;
+    updateWakeUI("画面点灯維持を開始できません。対応ブラウザでページを表示したままお試しください。");
+    scheduleWakeRetry();
+  }finally{wakeRequestPending=false;}
 }
 async function toggleWake(){
-  try{
-    if(wakeLock){ wakeDesired=false; await wakeLock.release(); wakeLock=null; alert("画面点灯維持：オフ"); return; }
-    wakeDesired=true; await requestWake();
-    alert("画面点灯維持：オン。画面を触っている間・タブに戻るたびに自動で再接続します。");
-  }catch(e){ alert("この環境では使えません。"); }
+  wakeDesired=!wakeDesired;
+  try{localStorage.setItem("apWake",wakeDesired?"1":"0");}catch(e){}
+  if(!wakeDesired){
+    if(wakeRetryTimer){clearTimeout(wakeRetryTimer);wakeRetryTimer=null;}
+    const oldLock=wakeLock; wakeLock=null;
+    if(oldLock){try{await oldLock.release();}catch(e){}}
+    updateWakeUI("画面点灯維持：オフ");
+    return;
+  }
+  updateWakeUI("画面点灯維持を開始しています…");
+  await requestWake();
 }
 function openPage(u){ window.open(u,"_blank"); }
+
+/* ================= 振動センサー（gal＝加速度／kine＝速度／変位＝mm・cm） ================= */
+let motionOn=false, sensorTimer=null, sensorOpen=false;
+const SV={lastT:0,warm:0,g:[0,0,0],f:[0,0,0],v:[0,0,0],d:[0,0,0],
+  gal:0,maxGal:0,kine:0,maxKine:0,mm:0,maxMm:0,estI:0,maxEstI:0,n:0};
+function sensorReset(){
+  Object.assign(SV,{lastT:0,warm:0,g:[0,0,0],f:[0,0,0],v:[0,0,0],d:[0,0,0],
+    gal:0,maxGal:0,kine:0,maxKine:0,mm:0,maxMm:0,estI:0,maxEstI:0,n:0});
+  sensorDraw();
+}
+function sensorSupported(){ return !!(window.isSecureContext && "DeviceMotionEvent" in window); }
+function toggleSensorPanel(force){
+  sensorOpen=(typeof force==="boolean")?force:!sensorOpen;
+  $("sensorBody").style.display=sensorOpen?"block":"none";
+  $("sensorToggle").textContent=sensorOpen?"▲ 閉じる":"▼ 開く";
+}
+async function toggleMotion(){
+  if(motionOn){ sensorStop(); return; }
+  if(!sensorSupported()){
+    $("sensorStatus").textContent=!window.isSecureContext
+      ? "HTTPSのページで開かないと、スマホの加速度センサーは使えません（公開したサイトでお試しください）。"
+      : "このブラウザは加速度センサー（DeviceMotion）に対応していません。";
+    return;
+  }
+  if(typeof DeviceMotionEvent.requestPermission==="function"){
+    try{
+      const p=await DeviceMotionEvent.requestPermission();
+      if(p!=="granted"){ $("sensorStatus").textContent="センサーの利用が許可されませんでした。iPhoneは「設定＞Safari＞モーションと画面の向きへのアクセス」をオンにして、再度お試しください。"; return; }
+    }catch(e){ $("sensorStatus").textContent="センサーの許可に失敗しました（「計測開始」ボタンを直接タップして許可してください）。"; return; }
+  }
+  window.removeEventListener("devicemotion",onMotion);
+  window.addEventListener("devicemotion",onMotion);
+  sensorReset();
+  motionOn=true;
+  $("motionBtn").textContent="■ 計測停止";
+  $("sensorStatus").textContent="計測中 — 端末を平らで安定した場所に置いてください。床や机を叩くと反応します。";
+  toggleSensorPanel(true);
+  if(!sensorTimer) sensorTimer=setInterval(sensorDraw,100);
+}
+function sensorStop(){
+  window.removeEventListener("devicemotion",onMotion);
+  motionOn=false;
+  if(sensorTimer){clearInterval(sensorTimer); sensorTimer=null;}
+  $("motionBtn").textContent="▶ 計測開始";
+  $("sensorStatus").textContent="計測を停止しました（表示は最後の値のまま）。";
+}
+function onMotion(e){
+  const a=e.accelerationIncludingGravity||e.acceleration; if(!a) return;
+  const raw=[(a.x||0)*100,(a.y||0)*100,(a.z||0)*100];   /* m/s² → gal */
+  const now=(e.timeStamp&&e.timeStamp>0)?e.timeStamp:performance.now();
+  let dt=SV.lastT?(now-SV.lastT)/1000:0; SV.lastT=now;
+  if(!(dt>0)) return;
+  dt=Math.min(Math.max(dt,0.002),0.1);
+  SV.n++;
+  if(SV.n===1){ SV.g=[raw[0],raw[1],raw[2]]; SV.warm=0; }   /* 最初の1回で重力の大きさを推定し、開始直後の過渡値を防ぐ */
+  const kG=dt/(0.35+dt), kF=dt/(0.02+dt);   /* 重力成分の除去／高周波ノイズの除去 */
+  let acc=0,v2=0,d2=0;
+  for(let i=0;i<3;i++){
+    SV.g[i]+=(raw[i]-SV.g[i])*kG;            /* ゆっくり動く成分（重力） */
+    const lin=raw[i]-SV.g[i];                /* 揺れ成分 */
+    SV.f[i]+=(lin-SV.f[i])*kF;
+    acc+=SV.f[i]*SV.f[i];
+    SV.v[i]=(SV.v[i]+SV.f[i]*dt)*Math.exp(-dt/0.8);   /* 速度 kine（cm/s）: 漏れ積分でドリフト除去 */
+    v2+=SV.v[i]*SV.v[i];
+    SV.d[i]=(SV.d[i]+SV.v[i]*dt)*Math.exp(-dt/0.9);   /* 変位 cm: 二重積分＋ドリフト除去 */
+    d2+=SV.d[i]*SV.d[i];
+  }
+  SV.gal=Math.sqrt(acc); SV.kine=Math.sqrt(v2); SV.mm=Math.sqrt(d2)*10;
+  const I=SV.gal>1?Math.min(7,Math.max(0,2*Math.log10(SV.gal)+0.94)):0;   /* 計測震度の簡易式 */
+  SV.estI=I;
+  SV.warm+=dt;
+  if(SV.warm>2){   /* 計測開始から2秒間は最大値に含めない（初期ノイズ除外） */
+    if(SV.gal>SV.maxGal) SV.maxGal=SV.gal;
+    if(SV.kine>SV.maxKine) SV.maxKine=SV.kine;
+    if(SV.mm>SV.maxMm) SV.maxMm=SV.mm;
+    if(I>SV.maxEstI) SV.maxEstI=I;
+  }
+}
+function fmtI(v){
+  return v<0.5?"0":v<1.5?"1":v<2.5?"2":v<3.5?"3":v<4.5?"4":v<5?"5弱":v<5.5?"5強":v<6?"6弱":v<6.5?"6強":"7";
+}
+function dispTxt(mm){ return mm<10?mm.toFixed(2)+" mm":(mm/10).toFixed(2)+" cm"; }
+function sensorDraw(){
+  const set=(id,t)=>{ const el=$(id); if(el&&el.textContent!==t) el.textContent=t; };
+  set("svGal",SV.gal.toFixed(SV.gal<10?2:1));
+  set("svGalMax","最大 "+SV.maxGal.toFixed(SV.maxGal<10?2:1));
+  set("svKine",SV.kine.toFixed(SV.kine<10?2:1));
+  set("svKineMax","最大 "+SV.maxKine.toFixed(SV.maxKine<10?2:1));
+  const m=SV.mm;
+  if($("svMmUnit")) $("svMmUnit").textContent=m<10?"mm":"cm";
+  set("svMm",m<10?m.toFixed(2):(m/10).toFixed(2));
+  set("svMmMax","最大 "+dispTxt(SV.maxMm));
+  set("svEstI",fmtI(SV.estI)); set("svMaxI",fmtI(SV.maxEstI));
+  set("sensorMini",(motionOn?"計測中・":"")+"推定震度 "+fmtI(SV.maxEstI)+"／最大 "+SV.maxGal.toFixed(1)+" gal");
+  const bar=$("svBar");
+  if(bar){
+    bar.style.width=Math.max(0,Math.min(100,SV.maxGal/500*100))+"%";
+    bar.style.background=SV.maxGal>=250?"#d61e3e":SV.maxGal>=80?"#ef5a55":SV.maxGal>=25?"#e6aa3b":SV.maxGal>=2.5?"#3f8fd6":"#5c718c";
+  }
+}
 
 /* ================= フィード ================= */
 function addItem(title,summary,updated,isNew,urgent){
@@ -849,6 +1173,123 @@ function renderPrefs(){
   });
 }
 function getSelPrefs(){ return wsSelPrefs; }
+
+/* ================= 場所設定（47都道府県→市区町村→町丁目） ================= */
+const GEOLONIA_CITY_URL="https://geolonia.github.io/japanese-addresses/api/ja.json";
+const GEOLONIA_TOWN_BASE="https://geolonia.github.io/japanese-addresses/api/ja/";
+let locCityData=null, locCityMap={}, locTownRows=[], selectedLocation=null;
+let locRequest=0, heatCheckSeq=0;
+function locationLabel(){ return selectedLocation?selectedLocation.label:"東京都 千代田区（初期値）"; }
+function currentLocation(){
+  if(selectedLocation&&Number.isFinite(selectedLocation.lat)&&Number.isFinite(selectedLocation.lon)) return selectedLocation;
+  const p=PREFS.find(x=>x[0]===(wsSelPrefs[0]||"130000"))||PREFS[12];
+  return {pref:p[1],city:p[1],town:"",label:p[1]+"（都道府県の代表地点）",lat:p[2],lon:p[3],key:p[0]};
+}
+function saveLocation(){
+  try{localStorage.setItem("apLocation",JSON.stringify({prefCode:$("locPref").value,city:$("locCity").value,townKey:$("locTown").value||""}));}catch(e){}
+}
+function locationStatus(t){const e=$("locationStatus");if(e)e.textContent=t;}
+function fillSelect(sel,items,placeholder){
+  sel.innerHTML="";
+  const first=document.createElement("option"); first.value=""; first.textContent=placeholder; sel.appendChild(first);
+  for(const [value,label] of items){const o=document.createElement("option");o.value=value;o.textContent=label;sel.appendChild(o);}
+}
+function parseLocationSettings(){try{return JSON.parse(localStorage.getItem("apLocation")||"{}");}catch(e){return {};}}
+async function initLocationUI(){
+  const prefSel=$("locPref"), saved=parseLocationSettings();
+  fillSelect(prefSel,PREFS.map(p=>[p[0],p[1]]),"都道府県を選択");
+  prefSel.value=PREFS.some(p=>p[0]===saved.prefCode)?saved.prefCode:"130000";
+  try{
+    locCityData=await fetchJSON(GEOLONIA_CITY_URL,15000);
+    const names=Object.keys(locCityData||{});
+    if(names.length<40) throw new Error("住所データが不完全です");
+    locCityMap=locCityData;
+  }catch(e){
+    locationStatus("市区町村リストを読み込めませんでした。通信を確認してページを再読み込みしてください。都道府県の代表地点で気象データを表示します。");
+  }
+  await locationPrefChanged(true);
+  checkHeatRain(true); checkSocial(true);
+}
+async function locationPrefChanged(initial){
+  const token=++locRequest, pref=PREFS.find(p=>p[0]===$("locPref").value);
+  const citySel=$("locCity"), townSel=$("locTown");
+  fillSelect(citySel,[],"読み込み中…"); citySel.disabled=true;
+  fillSelect(townSel,[],"先に市区町村を選択"); townSel.disabled=true;
+  locTownRows=[]; selectedLocation=null;
+  if(!pref){locationStatus("都道府県を選択してください。");return;}
+  if(!locCityMap[pref[1]]||!locCityMap[pref[1]].length){
+    citySel.disabled=false; fillSelect(citySel,[[pref[1],pref[1]+"（代表地点）"]],"市区町村データなし"); citySel.value=pref[1];
+    selectedLocation={pref:pref[1],city:pref[1],town:"",label:pref[1]+"（都道府県の代表地点）",lat:pref[2],lon:pref[3],key:pref[0]};
+    locationStatus("市区町村リストを利用できないため、都道府県の代表地点を使用します。");
+    saveLocation(); return;
+  }
+  const saved=parseLocationSettings();
+  const cities=locCityMap[pref[1]];
+  fillSelect(citySel,cities.map(n=>[n,n] ),"市区町村を選択"); citySel.disabled=false;
+  const wanted=(initial&&saved.prefCode===pref[0]&&cities.includes(saved.city))?saved.city:cities[0];
+  citySel.value=wanted;
+  if(token!==locRequest)return;
+  await locationCityChanged(initial);
+}
+async function geocodeMunicipality(pref,city){
+  const u="https://geocoding-api.open-meteo.com/v1/search?name="+encodeURIComponent(city)+"&count=20&language=ja&format=json";
+  const j=await fetchJSON(u,12000), rows=j.results||[];
+  const p=rows.find(x=>x.country_code==="JP"&&(!x.admin1||x.admin1===pref))||rows.find(x=>x.country_code==="JP");
+  if(!p) throw new Error("位置情報なし");
+  return {lat:p.latitude,lon:p.longitude};
+}
+function townKey(r){return [r.town,r.koaza||"",r.lat,r.lng].join("|");}
+function selectLocation(pref,city,row,lat,lon){
+  const town=row?(row.koaza?row.town+"・"+row.koaza:row.town):"";
+  selectedLocation={pref,city,town,label:pref+" "+city+(town?" "+town:"（市区町村の代表地点）"),lat,lon,key:row?townKey(row):pref+"|"+city};
+  locationStatus("選択中："+selectedLocation.label+" ／ 緯度 "+lat.toFixed(5)+"、経度 "+lon.toFixed(5)+"。気象データはこの地点に基づきます。");
+  saveLocation();
+}
+async function locationCityChanged(initial){
+  const token=++locRequest, pref=PREFS.find(p=>p[0]===$("locPref").value), city=$("locCity").value;
+  const townSel=$("locTown");
+  if(!pref||!city)return;
+  townSel.disabled=true; fillSelect(townSel,[],"町丁目データを読み込み中…");
+  locationStatus(pref[1]+" "+city+" の町丁目を読み込んでいます…");
+  const saved=parseLocationSettings();
+  let rows=[];
+  try{
+    const url=GEOLONIA_TOWN_BASE+encodeURIComponent(pref[1])+"/"+encodeURIComponent(city)+".json";
+    const data=await fetchJSON(url,15000);
+    if(Array.isArray(data)) rows=data.filter(r=>r&&r.town&&Number.isFinite(Number(r.lat))&&Number.isFinite(Number(r.lng)));
+  }catch(e){}
+  if(token!==locRequest)return;
+  locTownRows=rows;
+  const values=rows.map(r=>[townKey(r),r.town+(r.koaza?"（"+r.koaza+"）":"")]);
+  fillSelect(townSel,values,"市区町村全体（代表地点）"); townSel.disabled=false;
+  let lat=0,lon=0;
+  if(rows.length){
+    lat=rows.reduce((a,r)=>a+Number(r.lat),0)/rows.length;
+    lon=rows.reduce((a,r)=>a+Number(r.lng),0)/rows.length;
+  }else{
+    try{const pt=await geocodeMunicipality(pref[1],city);lat=pt.lat;lon=pt.lon;}
+    catch(e){const pp=PREFS.find(x=>x[1]===pref[1]);lat=pp?pp[2]:35.68;lon=pp?pp[3]:139.76;}
+  }
+  if(token!==locRequest)return;
+  const savedTown=(initial&&saved.prefCode===pref[0]&&saved.city===city)?saved.townKey:"";
+  const match=savedTown&&rows.find(r=>townKey(r)===savedTown);
+  if(match){townSel.value=townKey(match);selectLocation(pref[1],city,match,Number(match.lat),Number(match.lng));}
+  else{townSel.value="";selectLocation(pref[1],city,null,lat,lon);}
+  if(!initial){checkHeatRain(true); checkSocial(true);}
+}
+function locationTownChanged(){
+  const pref=PREFS.find(p=>p[0]===$("locPref").value), city=$("locCity").value, key=$("locTown").value;
+  if(!pref||!city)return;
+  const row=locTownRows.find(r=>townKey(r)===key);
+  if(row) selectLocation(pref[1],city,row,Number(row.lat),Number(row.lng));
+  else{
+    const rows=locTownRows;
+    const lat=rows.length?rows.reduce((a,r)=>a+Number(r.lat),0)/rows.length:(PREFS.find(x=>x[1]===pref[1])||PREFS[12])[2];
+    const lon=rows.length?rows.reduce((a,r)=>a+Number(r.lng),0)/rows.length:(PREFS.find(x=>x[1]===pref[1])||PREFS[12])[3];
+    selectLocation(pref[1],city,null,lat,lon);
+  }
+  checkHeatRain(true); checkSocial(true);
+}
 function toggleAllPrefs(on){
   wsSelPrefs=on?PREFS.map(p=>p[0]):[];
   try{ localStorage.setItem("apPrefs",JSON.stringify(wsSelPrefs)); }catch(e){}
@@ -873,13 +1314,10 @@ function wbgtLevel(w){
 }
 async function checkHeatRain(manual){
   const area=$("heatArea"); if(!area) return;
-  const codes=getSelPrefs();
-  if(!codes.length){ area.innerHTML='<div class="small">都道府県を選択してください。</div>'; return; }
+  const token=++heatCheckSeq, p=currentLocation();
   let out="";
-  for(const code of codes.slice(0,10)){   /* API負荷対策で最大10県 */
-    const p=PREFS.find(x=>x[0]===code); if(!p) continue;
-    try{
-      const j=await fetchJSON("https://api.open-meteo.com/v1/forecast?latitude="+p[2]+"&longitude="+p[3]+"&hourly=temperature_2m,relative_humidity_2m,precipitation&forecast_days=2&timezone=Asia%2FTokyo",12000);
+  try{
+    const j=await fetchJSON("https://api.open-meteo.com/v1/forecast?latitude="+p.lat+"&longitude="+p.lon+"&hourly=temperature_2m,relative_humidity_2m,precipitation&forecast_days=2&timezone=Asia%2FTokyo",12000);
       const h=j.hourly;
       const todayStr=new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"});
       const tomoStr=new Date(Date.now()+86400000).toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"});
@@ -893,21 +1331,21 @@ async function checkHeatRain(manual){
       });
       /* 通知（当日・1日1回） */
       if(!firstLoad&&running){
-        const key="heat_"+code+"_"+todayStr;
+        const key="heat_"+p.key+"_"+todayStr;
         if(wbgtT>=28&&!known.has(key)){
           known.add(key); persist();
           const urgent=wbgtT>=31;
-          const t=(urgent?"🚨 熱中症 危険レベル":"🌡 熱中症警戒アラート級")+"／"+p[1];
+          const t=(urgent?"🚨 熱中症 危険レベル":"🌡 熱中症警戒アラート級")+"／"+p.label;
           const s="今日の最高WBGT（推定）"+wbgtT.toFixed(1)+"℃。外出は避け、水分・塩分補給とエアコン使用を。";
           addItem(t,s,new Date().toLocaleString("ja-JP"),true,urgent);
           announceLevel(t,s,urgent?"s":"a");
         }
         const rLv=rainT>=30?2:(rainT>=10?1:0);
         if(rLv>0){
-          const rkey="rain_"+code+"_"+todayStr+"_"+rLv;
+          const rkey="rain_"+p.key+"_"+todayStr+"_"+rLv;
           if(!known.has(rkey)){
             known.add(rkey); persist();
-            const t=(rLv===2?"🚨 記録的な大雨に警戒":"⚠ 大雨に注意")+"／"+p[1];
+            const t=(rLv===2?"🚨 記録的な大雨に警戒":"⚠ 大雨に注意")+"／"+p.label;
             const s="予想最大時間雨量 "+rainT+"mm。浸水・河川増水・土砂災害に警戒。公式の大雨警報を確認。";
             addItem(t,s,new Date().toLocaleString("ja-JP"),true,rLv===2);
             announceLevel(t,s,rLv===2?"s":"a");
@@ -916,16 +1354,15 @@ async function checkHeatRain(manual){
       }
       const lw=wbgtLevel(Math.max(wbgtT,0)), lm=wbgtLevel(Math.max(wbgtM,0));
       const rainTxt=r=>r>=30?'<span class="chip w">大雨警戒 '+r+'mm/h</span>':r>=10?'<span class="chip a">大雨注意 '+r+'mm/h</span>':'<span class="chip n">雨なし〜弱</span>';
-      out+='<div class="wblock"><strong>'+p[1]+"（熱中症・大雨）</strong><div style='margin-top:6px'>"
+      out+='<div class="wblock"><strong>'+esc(p.label)+"（熱中症・大雨）</strong><div style='margin-top:6px'>"
         +'<span class="chip '+lw.cls+'">今日 WBGT '+(wbgtT>0?wbgtT.toFixed(1):"-")+"℃ "+lw.t+'</span>'
         +'<span class="chip '+lm.cls+'">明日 '+(wbgtM>0?wbgtM.toFixed(1):"-")+"℃ "+lm.t+'</span>'
         +rainTxt(rainT)+'</div>'
         +'<div class="time" style="margin-top:4px">WBGTは気温・湿度からの推定値（環境省の実測ではない）</div></div>';
     }catch(e){
-      out+='<div class="wblock"><strong>'+p[1]+'</strong><div class="small" style="margin-top:6px">気象データ取得失敗</div></div>';
+      out='<div class="wblock"><strong>'+esc(p.label)+'</strong><div class="small" style="margin-top:6px">気象データ取得失敗。場所選択と通信状態を確認してください。</div></div>';
     }
-  }
-  area.innerHTML=out;
+  if(token===heatCheckSeq) area.innerHTML=out;
 }
 async function checkTyphoon(){
   const codes=getSelPrefs();
@@ -1021,7 +1458,7 @@ function toggle24h(){
 let socialTimer=null;
 const POP_BASE=123801000;              /* 2025年国勢調査確報(2025年10月1日) */
 const POP_BASE_T=Date.UTC(2025,9,1);   /* 2025-10-01 */
-const POP_RATE=-1.49;                  /* 人/秒(5年間の減少ペース平均・推計) */
+const POP_RATE=-0.0282;                /* 人/秒(年間約89万人減＝約0.028人/秒の推計) */
 function popNow(){
   const t=(Date.now()-POP_BASE_T)/1000;
   return Math.floor(POP_BASE+POP_RATE*t);
@@ -1033,55 +1470,116 @@ function workerBase(){
   /* PUSH_SERVER_URLからWorkerのベースURLを導出(…/subscribe → …) */
   return PUSH_SERVER_URL?PUSH_SERVER_URL.replace(/\/subscribe\/?$/,""):"";
 }
+async function fetchTextDirect(url,ms){
+  const c=new AbortController(); const t=setTimeout(()=>c.abort(),ms||8000);
+  try{ const r=await fetch(url,{cache:"no-store",signal:c.signal}); if(!r.ok) throw new Error("HTTP "+r.status); return await r.text(); }
+  finally{ clearTimeout(t); }
+}
 async function proxyFetchText(url){
-  /* ①自分のWorkerの /proxy で取得(CORS不要) ②corsproxy.ioでフォールバック */
-  const w=workerBase();
-  const targets=w?[w+"/proxy?url="+encodeURIComponent(url),"https://corsproxy.io/?url="+encodeURIComponent(url)]
-                 :["https://corsproxy.io/?url="+encodeURIComponent(url)];
+  /* ①自分のWorker /proxy ②各種CORS経由プロキシ を順に試行（失敗しても処理は続行） */
+  const enc=encodeURIComponent(url), w=workerBase();
+  const targets=[];
+  if(w) targets.push(w+"/proxy?url="+enc);
+  targets.push("https://api.codetabs.com/v1/proxy?quest="+enc,
+               "https://api.allorigins.win/raw?url="+enc,
+               "https://r.jina.ai/"+url,
+               "https://corsproxy.io/?url="+enc);
   let lastErr=null;
   for(const u of targets){
     try{
-      const c=new AbortController(); const t=setTimeout(()=>c.abort(),12000);
-      try{ const r=await fetch(u,{cache:"no-store",signal:c.signal}); if(!r.ok) throw new Error("HTTP "+r.status); return await r.text(); }
-      finally{ clearTimeout(t); }
+      const c=new AbortController(); const t=setTimeout(()=>c.abort(),9000);
+      try{
+        const r=await fetch(u,{cache:"no-store",signal:c.signal});
+        if(!r.ok) throw new Error("HTTP "+r.status);
+        const txt=await r.text();
+        if(!txt||/^\s*(error code|Oops)/i.test(txt)) throw new Error("proxy error");
+        return txt;
+      }finally{ clearTimeout(t); }
     }catch(e){ lastErr=e; }
   }
   throw lastErr||new Error("proxy failed");
 }
 async function checkCO2(){
-  const p=PREFS.find(x=>wsSelPrefs.includes(x[0]))||PREFS[12];  /* 選択中の県(未選択なら東京) */
-  const j=await fetchJSON("https://air-quality-api.open-meteo.com/v1/air-quality?latitude="+p[2]+"&longitude="+p[3]+"&hourly=carbon_dioxide&forecast_days=1",12000);
+  const p=currentLocation();
+  const j=await fetchJSON("https://air-quality-api.open-meteo.com/v1/air-quality?latitude="+p.lat+"&longitude="+p.lon+"&hourly=carbon_dioxide&forecast_days=1",12000);
   const h=j.hourly; let co2=null, tstr="";
   for(let i=h.time.length-1;i>=0;i--){ if(h.carbon_dioxide[i]!=null){ co2=h.carbon_dioxide[i]; tstr=h.time[i]; break; } }
-  return {co2,tstr,pref:p[1]};
+  return {co2,tstr,pref:p.label};
 }
 function co2Level(v){ if(v==null) return {t:"データなし",cls:"n"}; if(v<415) return {t:"低め",cls:"n"}; if(v<=430) return {t:"標準",cls:"a"}; return {t:"高め(都市域)",cls:"w"}; }
-async function checkNikkei(){
-  const txt=await proxyFetchText("https://query2.finance.yahoo.com/v8/finance/chart/%5EN225?range=1d&interval=1d");
+function parseNikkei(txt){
+  txt=String(txt||"").replace(/^[\s\S]*?(?=\{"chart")/,"");   /* jina経由などの前置き文を除去 */
   const j=JSON.parse(txt);
-  const m=j.chart.result[0].meta;
-  const price=m.regularMarketPrice, prev=m.chartPreviousClose||m.previousClose;
+  const res=j.chart&&j.chart.result&&j.chart.result[0]; if(!res) throw new Error("no data");
+  const m=res.meta, price=m.regularMarketPrice, prev=m.chartPreviousClose||m.previousClose||price;
+  if(price==null) throw new Error("no price");
   const diff=price-prev, pct=prev?(diff/prev*100):0;
-  return {price,diff,pct,updated:fmt(new Date(m.regularMarketTime*1000).toISOString())};
+  const jst=new Date((m.regularMarketTime||0)*1000).toLocaleString("sv-SE",{timeZone:"Asia/Tokyo"});   /* 日本時間で表示 */
+  return {price,diff,pct,updated:jst};
 }
-const TEPCO_URLS=["https://www.tepco.co.jp/forecast/html/images/juyo-1.csv","https://www.tepco.co.jp/forecast/html/images/juyo-d1.csv"];
-async function checkPower(){
-  /* TEPCO CSVはURL変更の可能性あり・複数候補をプロキシ経由で試行(失敗時はnull) */
-  for(const u of TEPCO_URLS){
+async function checkNikkei(){
+  const u="https://query2.finance.yahoo.com/v8/finance/chart/%5EN225?range=1d&interval=1d";
+  try{ return parseNikkei(await fetchTextDirect(u,7000)); }catch(e){}
+  return parseNikkei(await proxyFetchText(u));
+}
+const TEPCO_CSV="https://www.tepco.co.jp/forecast/html/images/juyo-1.csv";   /* 当日実績CSV（Shift-JIS） */
+const GRID_EMS="https://wonhongchang.github.io/tokyo-grid-ems/";          /* 東電データ再公開（CORS許可済み） */
+function decodeTepcoCsv(buf){
+  const u8=new Uint8Array(buf);
+  if(u8[0]===0xEF&&u8[1]===0xBB&&u8[2]===0xBF) return new TextDecoder("utf-8").decode(u8);
+  for(const enc of ["shift_jis","euc-jp","utf-8"]){
+    try{ const s=new TextDecoder(enc,{fatal:true}).decode(u8); if(/\d{4}\/\d{1,2}\/\d{1,2},\d{1,2}:\d{2}/.test(s)) return s; }catch(e){}
+  }
+  return new TextDecoder("shift_jis").decode(u8);
+}
+function parseTepcoCsv(txt){
+  /* 「日付,時刻,当日実績(万kW),…」の行のうち最後の実績を採用 */
+  let best=null;
+  for(const line of String(txt||"").split(/\r?\n/)){
+    const f=line.split(",").map(x=>x.trim());
+    if(!/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(f[0]||"")) continue;
+    if(!/^\d{1,2}:\d{2}$/.test(f[1]||"")) continue;
+    const usage=parseFloat(f[2]);
+    if(!isNaN(usage)&&usage>0) best={rawMw:usage*10,when:f[0]+" "+f[1],usagePct:null,src:"東京電力 でんき予報（公式CSV・5分ごと更新）"};
+  }
+  return best;
+}
+async function fetchTepcoCsv(){
+  try{   /* ブラウザから直接（CORS不可でも経由で再試行するので続行） */
+    const c=new AbortController(); const t=setTimeout(()=>c.abort(),7000);
     try{
-      const txt=await proxyFetchText(u);
-      const lines=txt.split(/\r?\n/).filter(l=>/^20\d\d\//.test(l));
-      if(!lines.length) continue;
-      const last=lines[lines.length-1].split(",");
-      const usage=parseFloat(last[2]);
-      if(!isNaN(usage)&&usage>0) return {usage,when:last[0]+" "+last[1]};
+      const r=await fetch(TEPCO_CSV,{cache:"no-store",signal:c.signal});
+      if(r.ok){ const ct=r.headers.get("content-type")||""; const b=await r.arrayBuffer(); if(!ct.includes("text/html")) return decodeTepcoCsv(b); }
+    }finally{ clearTimeout(t); }
+  }catch(e){}
+  return proxyFetchText(TEPCO_CSV);   /* CORS経由 */
+}
+async function fetchGridEms(){
+  const days=[0,-1].map(d=>new Date(Date.now()+d*86400000).toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"}));
+  for(const day of days){
+    try{
+      const j=await fetchJSON(GRID_EMS+"actual/"+day+".json",10000);
+      const rows=(j.series||[]).filter(x=>x.actualMw!=null&&x.actualSource==="observed");
+      if(!rows.length) continue;
+      const last=rows[rows.length-1];
+      return {rawMw:last.actualMw,when:fmt(last.ts).slice(0,16),usagePct:last.usagePct,supplyMw:last.supplyMw,
+        src:"東京電力データの再公開（tokyo-grid-ems・30分〜1時間ごと更新）"};
     }catch(e){}
   }
-  return null;
+  throw new Error("no grid ems data");
+}
+let powerCache={at:0,data:null};
+async function checkPower(){
+  if(Date.now()-powerCache.at<45000) return powerCache.data;
+  let out=null;
+  try{ out=parseTepcoCsv(await fetchTepcoCsv()); }catch(e){}
+  if(!out){ try{ out=await fetchGridEms(); }catch(e){} }
+  powerCache={at:Date.now(),data:out};
+  return out;
 }
 function socialPopBlock(){
   return '<div class="wblock"><strong>👥 日本の人口（リアルタイム推計）</strong><div class="big" style="font-size:22px;margin:8px 0" id="popNow">'+popNow().toLocaleString("ja-JP")+' 人</div>'
-    +'<div class="small">基準：2025年国勢調査確報 1億2380万1000人（2025年10月1日）＋減少ペース約1.5人/秒の推計カウンタ（正確な実測値ではない）</div></div>';
+    +'<div class="small">基準：2025年国勢調査確報 1億2380万1000人（2025年10月1日）＋減少ペース約0.028人/秒（年間約89万人減）の推計カウンタ（正確な実測値ではない）</div></div>';
 }
 async function checkSocial(manual){
   const area=$("socialArea"); if(!area) return;
@@ -1098,10 +1596,13 @@ async function checkSocial(manual){
     const p=await checkPower();
     html+= p
       ? '<div class="wblock"><strong>⚡ 電力使用量（東京電力管内）</strong><div style="margin-top:6px">'
-        +'<span class="chip a">'+p.usage+" 万kW</span></div>"
-        +'<div class="time" style="margin-top:4px">'+p.when+"｜使用率は"+'<a href="https://www.tepco.co.jp/forecast/" target="_blank">TEPCO公式</a>'+"で確認</div></div>"
-      : '<div class="wblock"><strong>⚡ 電力使用量</strong><div class="small" style="margin-top:6px">現在取得できません（CSVのURL変更の可能性）。'+'<a href="https://www.tepco.co.jp/forecast/" target="_blank">TEPCO公式</a>'+"で確認してください。</div></div>";
-  }catch(e){ html+='<div class="wblock"><strong>⚡ 電力使用量</strong><div class="small" style="margin-top:6px">取得不可</div></div>'; }
+        +'<span class="chip a">'+(p.rawMw/10).toLocaleString("ja-JP",{maximumFractionDigits:0})+" 万kW</span>"
+        +'<span class="chip n">'+Math.round(p.rawMw).toLocaleString("ja-JP")+" MW</span>"
+        +(p.usagePct!=null?'<span class="chip '+(p.usagePct>=97?"w":"n")+'">使用率 '+p.usagePct+"%</span>":"")
+        +'</div><div class="time" style="margin-top:4px">観測時刻：'+p.when+"｜"+p.src+"</div>"
+        +'<div class="small" style="margin-top:2px">'+'<a href="https://www.tepco.co.jp/forecast/" target="_blank">東京電力パワーグリッド でんき予報（公式）</a>'+"</div></div>"
+      : '<div class="wblock"><strong>⚡ 電力使用量</strong><div class="small" style="margin-top:6px">取得できませんでした（1分ごとに自動で再試行します）。'+'<a href="https://www.tepco.co.jp/forecast/" target="_blank">TEPCOでんき予報</a>'+"で確認してください。</div></div>";
+  }catch(e){ html+='<div class="wblock"><strong>⚡ 電力使用量</strong><div class="small" style="margin-top:6px">取得できませんでした（1分ごとに自動で再試行します）。</div></div>'; }
   /* --- 日経平均 --- */
   try{
     const n=await checkNikkei();
@@ -1109,7 +1610,7 @@ async function checkSocial(manual){
       +'<span class="chip n">'+n.price.toLocaleString("ja-JP")+" 円</span>"
       +'<span class="chip '+(n.diff>=0?"a":"s")+'">'+(n.diff>=0?"▲":"▼")+" "+Math.abs(n.diff).toFixed(1)+"（"+n.pct.toFixed(2)+"%）</span></div>"
       +'<div class="time" style="margin-top:4px">更新：'+n.updated+"（Yahoo Finance経由・遅延の可能性あり）</div></div>";
-  }catch(e){ html+='<div class="wblock"><strong>📈 日経平均株価</strong><div class="small" style="margin-top:6px">取得不可（ブラウザから直接は取得できないため、L3のWorkerデプロイ時に /proxy 経由で取得できます）</div></div>'; }
+  }catch(e){ html+='<div class="wblock"><strong>📈 日経平均株価</strong><div class="small" style="margin-top:6px">取得できませんでした（通信経由の制限で一時的に取れないことがあります。次回更新で再試行）。'+'<a href="https://finance.yahoo.co.jp/quote/998407.O" target="_blank">Yahoo!ファイナンス</a>'+"</div></div>"; }
   /* --- 人口(推計カウンタ) --- */
   html+=socialPopBlock();
   area.innerHTML=html;
@@ -1182,10 +1683,12 @@ function touchBoost(){
   document.addEventListener(ev,touchBoost,{passive:true}));
 
 document.addEventListener("visibilitychange",()=>{
-  if(document.visibilityState==="visible"&&running){
-    checkAll(false);
+  if(document.visibilityState==="visible"){
     if(wakeDesired&&!wakeLock) requestWake();          /* タブに戻った瞬間に点灯維持復帰 */
-    if(!wsOk&&!wsTimer) retryWS();
+    if(running){
+      checkAll(false);
+      if(!wsOk&&!wsTimer) retryWS();
+    }
   }
 });
 window.addEventListener("beforeunload",()=>{ stopSystem(); if(wakeLock)wakeLock.release().catch(()=>{}); });
@@ -1213,13 +1716,18 @@ function toggleTheme(){
 })();
 renderPrefs();
 checkWarnings(true);
+sensorDraw();
+initLocationUI();   /* 選択地点を読み込み後、熱中症・雨量・CO2・電力などを更新 */
 setStatus("起動待機中 — 「監視スタート」を押してください","#9ba9bb");
 
-/* 24時間モードの復元（前回ONなら自動で監視再開） */
-try{ mode24h=localStorage.getItem("ap24h")==="1"; }catch(e){ mode24h=false; }
-if(mode24h){
-  toggle24h();   /* startSystem含む自動再開 */
-}
+/* 前回の設定を復元 */
+try{ wakeDesired=localStorage.getItem("apWake")==="1"; }catch(e){ wakeDesired=false; }
+updateWakeUI();
+if(wakeDesired) requestWake();
+/* 24時間モードの復元（toggle24hは状態を反転するため、初期値をfalseにして有効化） */
+let restore24h=false;
+try{ restore24h=localStorage.getItem("ap24h")==="1"; }catch(e){ restore24h=false; }
+if(restore24h){ mode24h=false; toggle24h(); }
 
 /* ================= プッシュ通知（Web Push / VAPID） =================
    受信側（sw.js の push ハンドラ）は実装済み。ここで購読登録を行う。
@@ -1488,3 +1996,4 @@ function chillVolume(){
 </script>
 </body>
 </html>
+```
